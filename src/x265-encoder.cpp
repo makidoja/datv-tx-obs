@@ -139,20 +139,10 @@ static bool x_encode(void *p, struct encoder_frame *frame, struct encoder_packet
 
 	x265_nal *nals = nullptr;
 	uint32_t n = 0;
-#if X265_BUILD >= 210
-	x265_picture outs[MAX_SCALABLE_LAYERS];
-	x265_picture *outp[MAX_SCALABLE_LAYERS];
-	for (int i = 0; i < MAX_SCALABLE_LAYERS; i++) {
-		x265_picture_init(x->param, &outs[i]);
-		outp[i] = &outs[i];
-	}
-	int r = x265_encoder_encode(x->enc, &nals, &n, in, outp);
-	x265_picture &out = outs[0];
-#else
+// the plain API takes one output picture in both x265 3.x and 4.x (only the api-struct form changed)
 	x265_picture out;
 	x265_picture_init(x->param, &out);
 	int r = x265_encoder_encode(x->enc, &nals, &n, in, &out);
-#endif
 	if (r < 0) {
 		obs_log(LOG_ERROR, "x265: encoding failed");
 		return false;
