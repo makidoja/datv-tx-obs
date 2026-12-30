@@ -10,7 +10,7 @@
 namespace datvtx {
 namespace qo100 {
 
-std::vector<Slot> slots()
+std::vector<Slot> channel_slots()
 {
 	// BATC QO-100 WB band plan: row 3 wide 1 MS + beacon, row 2 500 KS (ch 1-9), row 1 333/250 KS, row 0 125 KS
 	// and below (250 kHz spacing); DG7NDV: in-between narrow channels for 66 KS and below.

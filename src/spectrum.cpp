@@ -20,7 +20,7 @@ using namespace qo100;
 static constexpr int kRows = 5, kTopRow = 3, kRowH = 9;
 static const QColor kAmber(255, 176, 32), kGreen(60, 200, 110), kRed(255, 80, 80), kAccent(80, 160, 255);
 
-Spectrum::Spectrum(QWidget *parent) : QWidget(parent), slots_(slots())
+Spectrum::Spectrum(QWidget *parent) : QWidget(parent), slots_(channel_slots())
 {
 	setMouseTracking(true);
 	setCursor(Qt::PointingHandCursor);

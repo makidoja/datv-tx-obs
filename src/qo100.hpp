@@ -18,7 +18,7 @@ struct Slot {
 	int sr;          // KS
 	int row;         // 3 wide/beacon, 2 500 KS, 1 333/250 KS, 0 125/66/33 KS, -1 narrow in-between (DG7NDV)
 };
-std::vector<Slot> slots();
+std::vector<Slot> channel_slots();
 
 struct Segment {
 	double start, end;

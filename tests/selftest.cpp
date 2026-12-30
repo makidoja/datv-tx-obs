@@ -462,7 +462,7 @@ static void test_qo100()
 	auto l = measure(d, 10497.75, 333);
 	CHECK(std::fabs(l.dbb + 1.0) < 0.05, "dBb %.2f (want -1.0)", l.dbb);
 	CHECK(std::isnan(measure(d, 10495.0, 333).dbb), "nothing on an empty channel");
-	auto sl = slots();
+	auto sl = channel_slots();
 	int narrow = 0;
 	for (auto &x : sl)
 		narrow += x.row == -1;
