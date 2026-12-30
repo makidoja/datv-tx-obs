@@ -35,7 +35,11 @@ void Config::load(obs_data_t *d)
 	Config def;
 	callsign = str(d, "callsign", def.callsign);
 	provider = str(d, "provider", def.provider);
-	radio = (RadioType)std::clamp(num(d, "radio", (int)def.radio), 0, 1);
+	radio = (RadioType)std::clamp(num(d, "radio", (int)def.radio), 0, kRadioTypes - 1);
+	device = str(d, "device", def.device);
+	hackrf_amp = flag(d, "hackrf_amp", def.hackrf_amp);
+	lime_calibrate = flag(d, "lime_calibrate", def.lime_calibrate);
+	mod_port = std::clamp(num(d, "mod_port", def.mod_port), 1024, 65535);
 	host = str(d, "host", def.host);
 	udp_port = num(d, "udp_port", def.udp_port);
 	mqtt_port = num(d, "mqtt_port", def.mqtt_port);
@@ -78,6 +82,10 @@ void Config::save(obs_data_t *d) const
 	obs_data_set_string(d, "callsign", callsign.c_str());
 	obs_data_set_string(d, "provider", provider.c_str());
 	obs_data_set_int(d, "radio", (int)radio);
+	obs_data_set_string(d, "device", device.c_str());
+	obs_data_set_bool(d, "hackrf_amp", hackrf_amp);
+	obs_data_set_bool(d, "lime_calibrate", lime_calibrate);
+	obs_data_set_int(d, "mod_port", mod_port);
 	obs_data_set_string(d, "host", host.c_str());
 	obs_data_set_int(d, "udp_port", udp_port);
 	obs_data_set_int(d, "mqtt_port", mqtt_port);

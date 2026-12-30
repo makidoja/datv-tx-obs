@@ -11,6 +11,10 @@ By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what 
 - A **DATV-TX dock** in OBS with START/STOP, PTT and a power control.
 - **Radios:**
   - **Pluto with the F5OEO firmware.** The plugin sets the Pluto up over MQTT (frequency, symbol rate, FEC, modulation, pilots, frames, roll-off, power) and sends the stream to it on UDP port 8282. START leaves the Pluto muted; PTT puts it on air.
+  - **LimeSDR Mini, HackRF One, BATC Muntjac, and the Pluto with the standard ADI firmware.** These go through DATV-TX's modulator helper (F5OEO's libdvbmod), which comes with the plugin together with the LimeSuite, HackRF and libiio libraries for Windows. START leaves the carrier muted, and the stream rate comes from the modulator itself.
+    - On Linux, install the driver libraries: `sudo apt install limesuite hackrf libiio0`.
+    - The HackRF needs the WinUSB driver on Windows (via Zadig).
+    - The Muntjac is found by USB (2E8A:000A), or you can enter its port. Put its LO calibration file (`<serial>.mjo`, from the Portsdown) in the plugin's settings folder.
   - **UDP stream only.** The stream goes to any address and port (Portsdown, a LibreSDR running Tezuka in stream mode, another PC). This mode has no radio control and no PTT.
 - **Signal:** DVB-S2 (QPSK, 8PSK, 16APSK, 32APSK) or DVB-S (QPSK), any symbol rate, every FEC, pilots, short frames, roll-off 0.20 or 0.15.
 - **Picture:**
@@ -41,7 +45,7 @@ By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what 
 
 ## Coming next
 
-- More radios (LimeSDR, HackRF, Tezuka direct), Tasmota PA switching, web control, and memories.
+- ESP32-C3 and Tezuka direct, Tasmota PA switching, web control, and memories.
 
 ## Install
 

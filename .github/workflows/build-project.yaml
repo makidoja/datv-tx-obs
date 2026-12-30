@@ -107,6 +107,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.os }}-ccache-x86_64-
 
+      - name: Modulator helper (datvtx_mod) 📻
+        run: |
+          # DATV-TX's modulator (F5OEO libdvbmod) for the LimeSDR, HackRF, Muntjac and the standard-firmware Pluto;
+          # on Linux it uses the system's LimeSuite / libhackrf / libiio (apt), loaded when needed
+          git clone https://github.com/F5OEO/libdvbmod helper/external/libdvbmod
+          git -C helper/external/libdvbmod checkout eff68b37047196e5bc732b08fa7f73c2bf94107e
+          cmake -S helper -B helper/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build helper/build --parallel
+          mkdir -p data/modulator
+          cp helper/build/datvtx_mod data/modulator/
+          ./data/modulator/datvtx_mod --bitrate --radio lime --sr 333000 --const qpsk --fec 2/3 | grep BITRATE
+
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
         with:
@@ -181,6 +193,75 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "X265_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md" >> $env:GITHUB_ENV
           Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md\lib"
+
+      - name: MSYS2 for the modulator helper
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-hackrf
+            mingw-w64-ucrt-x86_64-libiio
+            git
+
+      - name: Modulator helper (datvtx_mod.exe) and SDR libraries 📻
+        shell: msys2 {0}
+        run: |
+          # DATV-TX's modulator (F5OEO libdvbmod) for the LimeSDR, HackRF, Muntjac and the standard-firmware Pluto
+          git clone https://github.com/F5OEO/libdvbmod helper/external/libdvbmod
+          git -C helper/external/libdvbmod checkout eff68b37047196e5bc732b08fa7f73c2bf94107e
+          cmake -S helper -B helper/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build helper/build
+          mkdir -p data/modulator
+          cp helper/build/datvtx_mod.exe data/modulator/
+          ./data/modulator/datvtx_mod.exe --bitrate --const qpsk --fec 2/3 --sr 333000
+          # HackRF and libiio DLLs with every DLL they import from /ucrt64/bin
+          bundle() {
+            local f="$1" name dep
+            name=$(basename "$f")
+            [ -f "data/modulator/$name" ] && return
+            cp "$f" data/modulator/ && echo "  + $name"
+            for dep in $(objdump -p "$f" | awk '/DLL Name:/ {print $3}'); do
+              [ -f "/ucrt64/bin/$dep" ] && bundle "/ucrt64/bin/$dep"
+            done
+          }
+          for f in /ucrt64/bin/libhackrf*.dll /ucrt64/bin/libiio*.dll; do [ -f "$f" ] && bundle "$f"; done
+          [ -f data/modulator/libhackrf.dll ] || { echo "libhackrf.dll was not bundled"; exit 1; }
+          ls data/modulator
+
+      - name: LimeSuite (LimeSDR library) 📻
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'LimeSuite'
+          $bld = Join-Path $env:RUNNER_TEMP 'ls-build'
+          git clone --depth 1 --branch v23.11.0 https://github.com/myriadrf/LimeSuite $src
+          # LimeSuite 23.11 relies on headers that newer MSVC no longer includes indirectly
+          Get-ChildItem $src -Recurse -Include *.cpp,*.h,*.hpp | ForEach-Object {
+            $t = Get-Content $_.FullName -Raw
+            if ($t -match 'std::chrono' -and $t -notmatch '#include\s*<chrono>') { Set-Content -Path $_.FullName -Value ("#include <chrono>`n" + $t) -NoNewline }
+          }
+          cmake -S $src -B $bld -A x64 '-DENABLE_GUI=OFF' '-DENABLE_SOAPY_LMS7=OFF' '-DENABLE_OCTAVE=OFF' '-DENABLE_EXAMPLES=OFF' '-DENABLE_QUICKTEST=OFF' '-DENABLE_DESKTOP=OFF' '-DENABLE_API_DOXYGEN=OFF' '-DCMAKE_POLICY_VERSION_MINIMUM=3.5'
+          if ($LASTEXITCODE -ne 0) { throw 'LimeSuite configure failed' }
+          cmake --build $bld --config Release --target LimeSuite --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'LimeSuite build failed' }
+          $dll = Get-ChildItem $bld -Recurse -Filter 'LimeSuite.dll' | Select-Object -First 1
+          if (-not $dll) { throw 'LimeSuite.dll not produced' }
+          Copy-Item $dll.FullName 'data/modulator/'
+          # the modulator must load each library (no radio here, so "not found" is the right answer)
+          $d = (Resolve-Path data/modulator).Path
+          $o = & "$d/datvtx_mod.exe" --radio lime --sr 333000 --fec 1/2 --port 0 --driver-dir $d 2>&1 | Out-String
+          Write-Host $o
+          if ($o -match 'could not load' -or $o -notmatch 'no LimeSDR found') { throw 'LimeSuite.dll did not load' }
+          $o = & "$d/datvtx_mod.exe" --radio hackrf --sr 333000 --fec 1/2 --port 0 --driver-dir $d 2>&1 | Out-String
+          Write-Host $o
+          if ($o -match 'could not load' -or $o -notmatch 'no HackRF found') { throw 'the HackRF library did not load' }
+          $o = & "$d/datvtx_mod.exe" --radio pluto --device ip:127.0.0.1 --sr 333000 --fec 1/2 --port 0 --driver-dir $d 2>&1 | Out-String
+          Write-Host $o
+          if ($o -match 'could not load|missing function' -or $o -notmatch 'no Pluto answered') { throw 'libiio did not load' }
+          exit 0
 
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin

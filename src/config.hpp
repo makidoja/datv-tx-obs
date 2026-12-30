@@ -10,7 +10,13 @@ typedef struct obs_data obs_data_t;
 
 namespace datvtx {
 
-enum class RadioType { PlutoF5oeo = 0, UdpOnly = 1 };
+enum class RadioType { PlutoF5oeo = 0, UdpOnly = 1, LimeSdr = 2, HackRf = 3, Muntjac = 4, PlutoStd = 5 };
+constexpr int kRadioTypes = 6;
+/// Radios driven through the modulator helper (datvtx_mod, as in DATV-TX)
+inline bool uses_helper(RadioType r)
+{
+	return r == RadioType::LimeSdr || r == RadioType::HackRf || r == RadioType::Muntjac || r == RadioType::PlutoStd;
+}
 
 struct Config {
 	// station
@@ -19,6 +25,10 @@ struct Config {
 
 	// radio
 	RadioType radio = RadioType::PlutoF5oeo;
+	std::string device;                // Muntjac serial port (blank = find it), standard Pluto: IP or "usb"
+	bool hackrf_amp = false;           // HackRF: the +14 dB amplifier
+	bool lime_calibrate = true;        // LimeSDR: calibrate at START
+	int mod_port = 9601;               // UDP port the modulator helper listens on (127.0.0.1)
 	std::string host = "192.168.2.1";  // Pluto (F5OEO) or the UDP receiver
 	int udp_port = 8282;
 	int mqtt_port = 1883;

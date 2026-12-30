@@ -568,6 +568,45 @@ static void test_full_channel()
 	CHECK(mux.stats().dropped == d1 + 1, "keyframe after draining: sending again");
 }
 
+static void test_helper_radio()
+{
+	Config c;
+	c.sr_ks = 333;
+	c.fec = "2/3";
+	c.pilots = true;
+	auto a = HelperRadio::mod_args(c);
+	std::string all;
+	for (auto &x : a)
+		all += x + " ";
+	CHECK(all == "--sr 333000 --standard dvbs2 --const qpsk --fec 2/3 --rolloff 0.2 --pilots ", "modulator args: %s", all.c_str());
+	CHECK(std::string(HelperRadio::kind(RadioType::Muntjac)) == "muntjac" && uses_helper(RadioType::LimeSdr) &&
+		      !uses_helper(RadioType::PlutoF5oeo),
+	      "helper radios");
+	// with the real modulator (when built): its own bitrate, and a clean "not found" without a radio
+	const char *dir = getenv("DATVTX_HELPER_DIR");
+	if (!dir)
+		return;
+	HelperRadio::helper_dir = dir;
+	c.pilots = false;
+	for (auto t : {RadioType::LimeSdr, RadioType::HackRf}) {
+		HelperRadio r(t);
+		std::string log;
+		r.log = [&](const std::string &s) { log += s + "\n"; };
+		std::string err;
+		bool ok = r.open(c, err);
+		CHECK(!ok && std::fabs(r.exact_ts_k() - 440.310) < 0.001, "%s: bitrate %.3f, error \"%s\"", r.name().c_str(), r.exact_ts_k(),
+		      err.c_str());
+		printf("helper %s: %s\n", r.name().c_str(), err.c_str());
+	}
+	Config m = c;
+	m.radio = RadioType::Muntjac;
+	m.device = "/dev/nonexistent";
+	HelperRadio mj(RadioType::Muntjac);
+	std::string err;
+	CHECK(!mj.open(m, err) && !err.empty(), "Muntjac without a Muntjac: %s", err.c_str());
+	printf("helper Muntjac: %s\n", err.c_str());
+}
+
 static void test_mqtt()
 {
 	auto c = Mqtt::connect_packet("datvtx-obs", 30);
@@ -642,6 +681,7 @@ int main()
 	test_guide();
 	test_qo100();
 	test_guidevars();
+	test_helper_radio();
 	test_mqtt();
 	test_commands();
 	test_live();

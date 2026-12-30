@@ -3,6 +3,7 @@
 #include "dock.hpp"
 #include "engine.hpp"
 #include "net.hpp"
+#include "radio.hpp"
 #ifdef HAVE_X265
 #include "x265-encoder.hpp"
 #endif
@@ -31,6 +32,18 @@ bool obs_module_load(void)
 {
 	datvtx::net_init();
 	datvtx::Engine::register_output();
+	// the modulator helper and SDR libraries (data/modulator), and the Muntjac calibration folder (the config folder)
+	if (char *dir = obs_module_file("modulator")) {
+		datvtx::HelperRadio::helper_dir = dir;
+		bfree(dir);
+	}
+	if (char *cfg = obs_module_config_path("")) {
+		std::string c = cfg;
+		while (!c.empty() && (c.back() == '/' || c.back() == '\\'))
+			c.pop_back();
+		datvtx::HelperRadio::calibration_dir = c;
+		bfree(cfg);
+	}
 #ifdef HAVE_X265
 	datvtx::register_x265_encoder();
 #endif

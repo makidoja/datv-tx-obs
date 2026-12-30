@@ -153,7 +153,18 @@ void Dock::build()
 	auto fr = new QFormLayout(gRadio);
 	radio_ = new QComboBox();
 	radio_->addItem("Pluto, F5OEO firmware", (int)RadioType::PlutoF5oeo);
+	radio_->addItem("LimeSDR Mini", (int)RadioType::LimeSdr);
+	radio_->addItem("HackRF One", (int)RadioType::HackRf);
+	radio_->addItem("BATC Muntjac", (int)RadioType::Muntjac);
+	radio_->addItem("Pluto, standard firmware", (int)RadioType::PlutoStd);
 	radio_->addItem("UDP stream only", (int)RadioType::UdpOnly);
+	device_ = new QLineEdit();
+	device_->setPlaceholderText("blank = find it");
+	amp_ = new QCheckBox("HackRF amplifier (+14 dB)");
+	cal_ = new QCheckBox("Calibrate the LimeSDR at START");
+	radio_help_ = new QLabel();
+	radio_help_->setWordWrap(true);
+	radio_help_->setStyleSheet("color:#8fa3b8");
 	host_ = new QLineEdit();
 	freq_ = new QDoubleSpinBox();
 	freq_->setRange(30, 6000);
@@ -165,7 +176,12 @@ void Dock::build()
 	limit_->setSuffix(" dB");
 	limit_->setToolTip("The power control never goes above this (protects your PA).");
 	fr->addRow("Radio", radio_);
+	radio_form_ = fr;
 	fr->addRow("Address", host_);
+	fr->addRow("Device", device_);
+	fr->addRow("", amp_);
+	fr->addRow("", cal_);
+	fr->addRow("", radio_help_);
 	fr->addRow("Frequency", freq_);
 	fr->addRow("Power limit", limit_);
 	v->addWidget(gRadio);
@@ -286,6 +302,23 @@ void Dock::build()
 
 	// --- wiring
 	connect(start_, &QPushButton::clicked, this, &Dock::on_start);
+	connect(radio_, &QComboBox::currentIndexChanged, this, [this] { radio_rows(); });
+	connect(device_, &QLineEdit::editingFinished, this, [this] {
+		cfg_.device = device_->text().trimmed().toStdString();
+		save_settings();
+	});
+	connect(amp_, &QCheckBox::toggled, this, [this](bool on) {
+		if (loading_)
+			return;
+		cfg_.hackrf_amp = on;
+		save_settings();
+	});
+	connect(cal_, &QCheckBox::toggled, this, [this](bool on) {
+		if (loading_)
+			return;
+		cfg_.lime_calibrate = on;
+		save_settings();
+	});
 	connect(spectrum_, &Spectrum::channel_picked, this, &Dock::on_channel);
 	connect(spectrum_, &Spectrum::level_updated, this, &Dock::on_level);
 	connect(spec_on_, &QCheckBox::toggled, this, [this](bool on) {
@@ -439,6 +472,9 @@ void Dock::to_form()
 	loading_ = true;
 	radio_->setCurrentIndex(radio_->findData((int)cfg_.radio));
 	host_->setText(QString::fromStdString(cfg_.host));
+	device_->setText(QString::fromStdString(cfg_.device));
+	amp_->setChecked(cfg_.hackrf_amp);
+	cal_->setChecked(cfg_.lime_calibrate);
 	freq_->setValue(cfg_.freq_mhz);
 	limit_->setValue(cfg_.gain_limit_db);
 	gain_->setValue(std::min(cfg_.gain_db, cfg_.gain_limit_db));
@@ -483,6 +519,7 @@ void Dock::to_form()
 	spectrum_->setVisible(cfg_.spectrum);
 	loading_ = false;
 	spectrum_->set_feed(cfg_.spectrum);
+	radio_rows();
 }
 
 void Dock::from_form()
@@ -578,7 +615,7 @@ void Dock::refresh_state()
 	ptt_->setText(e.ptt() ? "ON AIR" : "PTT");
 	ptt_->setStyleSheet(e.ptt() ? kPttOn : kPttOff);
 	// what can't change while running
-	for (QWidget *w : std::initializer_list<QWidget *>{radio_, host_, standard_, constel_, sr_, fec_, pilots_, frames_, rolloff_,
+	for (QWidget *w : std::initializer_list<QWidget *>{radio_, host_, device_, amp_, cal_, standard_, constel_, sr_, fec_, pilots_, frames_, rolloff_,
 							   encoder_, size_, fps_, keyint_, audio_, call_, provider_})
 		w->setEnabled(stopped);
 	if (stopped)
@@ -625,6 +662,43 @@ void Dock::on_tick()
 			      .arg(s.guide ? QString("on, %1 packets").arg(s.guide) : QString("off"))
 			      .arg(over));
 	pcr_->setStyleSheet(over.isEmpty() ? "color:#8fa3b8" : "color:#ff5050;font-weight:bold");
+}
+
+void Dock::radio_rows()
+{
+	auto t = (RadioType)radio_->currentData().toInt();
+	bool host = t == RadioType::PlutoF5oeo || t == RadioType::UdpOnly || t == RadioType::PlutoStd;
+	bool device = t == RadioType::Muntjac;
+	radio_form_->setRowVisible(host_, host);
+	radio_form_->setRowVisible(device_, device);
+	radio_form_->setRowVisible(amp_, t == RadioType::HackRf);
+	radio_form_->setRowVisible(cal_, t == RadioType::LimeSdr);
+	QString help;
+	switch (t) {
+	case RadioType::LimeSdr:
+		help = "LimeSDR Mini by USB: the modulator runs on this PC. Power 0 dB = full TX gain.";
+		break;
+	case RadioType::HackRf:
+		help = "HackRF One by USB (Windows: WinUSB driver via Zadig). Power 0 dB = TX VGA 47 dB.";
+		break;
+	case RadioType::Muntjac:
+		help = "BATC Muntjac by USB: DVB-S2 QPSK/8PSK, 125-1000 KS, 389.5-510 / 770-1030 / 2390-2490 MHz. "
+		       "Power 0 dB = 0.20. Its LO calibration file (<serial>.mjo, from the Portsdown) goes in the plugin's settings folder.";
+		break;
+	case RadioType::PlutoStd:
+		help = "Pluto with the standard ADI firmware: this PC makes the signal and streams it to the Pluto. Address \"usb\" for USB.";
+		break;
+	case RadioType::UdpOnly:
+		help = "Any receiver of a UDP transport stream: no radio control, no PTT.";
+		break;
+	default:
+		help = "Pluto with F5OEO firmware: set up over MQTT, the stream on UDP 8282.";
+	}
+	radio_help_->setText(help);
+	if (!loading_) {
+		cfg_.radio = t;
+		save_settings();
+	}
 }
 
 void Dock::push_guide()

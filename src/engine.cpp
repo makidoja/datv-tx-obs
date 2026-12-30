@@ -141,11 +141,6 @@ void Engine::start(const Config &c)
 		return;
 	set_state(State::Starting);
 	ts_k_ = ts_bitrate_k(c);
-	{
-		struct obs_video_info ovi;
-		double fps = obs_get_video_info(&ovi) && ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den / std::max(1, c.fps_divisor) : 30;
-		video_k_ = video_budget_k(c, ts_k_, fps);
-	}
 	std::thread([this, c] {
 		auto radio = Radio::create(c.radio);
 		radio->log = [this](const std::string &s) { log(s); };
@@ -162,6 +157,13 @@ void Engine::start(const Config &c)
 				std::lock_guard<std::mutex> l(radio_m_);
 				radio_ = std::move(rp);
 				supports_ptt_ = radio_->supports_ptt();
+				if (radio_->exact_ts_k() > 0)
+					ts_k_ = radio_->exact_ts_k();   // the modulator's own rate (LimeSDR, HackRF, Muntjac...)
+			}
+			{
+				struct obs_video_info ovi;
+				double fps = obs_get_video_info(&ovi) && ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den / std::max(1, c.fps_divisor) : 30;
+				video_k_ = video_budget_k(c, ts_k_, fps);
 			}
 			start_obs(c);
 		});

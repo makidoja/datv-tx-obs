@@ -18,6 +18,7 @@ class QSlider;
 class QLabel;
 class QPlainTextEdit;
 class QTimer;
+class QFormLayout;
 
 namespace datvtx {
 class Spectrum;
@@ -49,12 +50,16 @@ private:
 	void update_rates();
 	void add_log(const QString &s);
 	void push_guide();
+	void radio_rows();
 	void level_tick();
 	double level_target() const;
 
 	Config cfg_;
 	QComboBox *radio_, *standard_, *constel_, *sr_, *fec_, *frames_, *rolloff_, *encoder_, *size_, *fps_;
-	QLineEdit *call_, *host_, *provider_;
+	QLineEdit *call_, *host_, *provider_, *device_;
+	QCheckBox *amp_, *cal_;
+	QLabel *radio_help_;
+	QFormLayout *radio_form_;
 	QDoubleSpinBox *freq_, *gain_, *limit_;
 	QSpinBox *audio_, *keyint_, *lips_;
 	QCheckBox *pilots_;

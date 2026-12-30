@@ -2,3 +2,6 @@ build_*/
 release/
 .deps/
 /build/
+data/modulator/
+helper/external/
+helper/build/

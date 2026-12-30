@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <thread>
 
 namespace datvtx {
@@ -29,6 +32,8 @@ std::unique_ptr<Radio> Radio::create(RadioType t)
 {
 	if (t == RadioType::UdpOnly)
 		return std::make_unique<UdpRadio>();
+	if (uses_helper(t))
+		return std::make_unique<HelperRadio>(t);
 	return std::make_unique<F5oeoRadio>();
 }
 
@@ -157,6 +162,200 @@ bool UdpRadio::open(const Config &c, std::string &err)
 	ts_port = c.udp_port;
 	log("Sending the stream to " + c.host + ":" + std::to_string(c.udp_port) + " (UDP).");
 	return true;
+}
+
+// ------------------------------------------------------------------ modulator helper (LimeSDR, HackRF, Muntjac, Pluto)
+
+std::string HelperRadio::helper_dir, HelperRadio::calibration_dir;
+
+std::string HelperRadio::helper_exe()
+{
+#ifdef _WIN32
+	return helper_dir + "/datvtx_mod.exe";
+#else
+	return helper_dir + "/datvtx_mod";
+#endif
+}
+
+const char *HelperRadio::kind(RadioType t)
+{
+	switch (t) {
+	case RadioType::LimeSdr:
+		return "lime";
+	case RadioType::HackRf:
+		return "hackrf";
+	case RadioType::Muntjac:
+		return "muntjac";
+	case RadioType::PlutoStd:
+		return "pluto";
+	default:
+		return "null";
+	}
+}
+
+std::string HelperRadio::name() const
+{
+	switch (type_) {
+	case RadioType::LimeSdr:
+		return "LimeSDR";
+	case RadioType::HackRf:
+		return "HackRF";
+	case RadioType::Muntjac:
+		return "Muntjac";
+	default:
+		return "Pluto (standard firmware)";
+	}
+}
+
+std::vector<std::string> HelperRadio::mod_args(const Config &c)
+{
+	std::vector<std::string> a = {"--sr", std::to_string(c.sr_ks * 1000), "--standard", c.dvbs2 ? "dvbs2" : "dvbs", "--const",
+				      c.dvbs2 ? c.constel : "qpsk", "--fec", c.fec, "--rolloff", fmt(c.dvbs2 ? c.rolloff : 0.35, 2)};
+	if (c.dvbs2 && c.pilots)
+		a.push_back("--pilots");
+	if (c.dvbs2 && c.short_frames)
+		a.push_back("--short");
+	return a;
+}
+
+void HelperRadio::on_line(const std::string &raw)
+{
+	std::string l = raw;
+	while (!l.empty() && (l.back() == '\r' || l.back() == ' '))
+		l.pop_back();
+	if (l.rfind("READY", 0) == 0 || l.rfind("ERROR", 0) == 0) {
+		std::lock_guard<std::mutex> g(m_);
+		if (ready_.empty()) {
+			ready_ = l;
+			cv_.notify_all();
+			return;
+		}
+	}
+	if (l.rfind("STAT ", 0) == 0 || l.rfind("PTT ", 0) == 0 || l.empty())
+		return;
+	if (l.rfind("ERROR", 0) == 0 || l.rfind("WARN", 0) == 0 || l.rfind("MJ ", 0) == 0 || l.rfind("GAIN ", 0) == 0 ||
+	    l.rfind("FREQ ", 0) == 0)
+		log(name() + ": " + l);
+}
+
+bool HelperRadio::open(const Config &c, std::string &err)
+{
+	std::string exe = helper_exe();
+	{
+		FILE *f = fopen(exe.c_str(), "rb");
+		if (!f) {
+			err = "the modulator (" + exe + ") is missing from the plugin";
+			return false;
+		}
+		fclose(f);
+	}
+	limit_db_ = c.gain_limit_db;
+	ts_host = "127.0.0.1";
+	ts_port = c.mod_port;
+
+	// the exact stream rate from the modulator itself (as DATV-TX)
+	std::vector<std::string> args = {"--bitrate", "--radio", kind(type_)};
+	auto ma = mod_args(c);
+	args.insert(args.end(), ma.begin(), ma.end());
+	std::string out;
+	if (!ChildProcess::run(exe, args, helper_dir, 5000, out, err))
+		return false;
+	auto b = out.find("BITRATE ");
+	if (b == std::string::npos) {
+		auto e = out.find("ERROR ");
+		err = e != std::string::npos ? out.substr(e + 6, out.find('\n', e) - e - 6) : "the modulator gave no bitrate";
+		return false;
+	}
+	ts_k_ = std::floor(atof(out.c_str() + b + 8)) / 1000.0;
+
+	double gain = std::min(c.gain_db, c.gain_limit_db);
+	args = {"--radio", kind(type_), "--freq", fmt(std::round(c.freq_mhz * 1e6), 0), "--gain", fmt(gain, 2), "--port",
+		std::to_string(c.mod_port), "--bind", "127.0.0.1"};
+	args.insert(args.end(), ma.begin(), ma.end());
+	if (type_ == RadioType::Muntjac) {
+		std::string port = c.device.empty() ? find_usb_serial("2E8A", "000A") : c.device;
+#ifdef _WIN32
+		if (!port.empty() && std::isdigit((unsigned char)port[0]))
+			port = "COM" + port;
+#endif
+		if (port.empty()) {
+			err = "no Muntjac found - plug it in (USB 2E8A:000A), or enter its serial port in Device";
+			return false;
+		}
+		args.insert(args.end(), {"--device", port});
+		if (!calibration_dir.empty())
+			args.insert(args.end(), {"--driver-dir", calibration_dir});
+	}
+	if (type_ == RadioType::PlutoStd) {
+		std::string ip = c.device.empty() ? c.host : c.device;
+		args.insert(args.end(), {"--device", ip == "usb" || ip.find(':') != std::string::npos ? ip : "ip:" + ip});
+	}
+	if (type_ == RadioType::HackRf && c.hackrf_amp)
+		args.push_back("--amp");
+	if (type_ == RadioType::LimeSdr && !c.lime_calibrate)
+		args.push_back("--no-cal");
+	args.insert(args.end(), {"--driver-dir", helper_dir});
+
+	std::string line;
+	for (auto &a : args)
+		line += " " + a;
+	log("Starting the " + name() + " modulator: datvtx_mod" + line);
+	{
+		std::lock_guard<std::mutex> g(m_);
+		ready_.clear();
+		closing_ = false;
+	}
+	if (!proc_.start(exe, args, helper_dir, [this](const std::string &l) { on_line(l); }, err))
+		return false;
+	std::unique_lock<std::mutex> g(m_);
+	// LimeSDR calibration can take several seconds
+	if (!cv_.wait_for(g, std::chrono::seconds(30), [this] { return !ready_.empty() || !proc_.running(); })) {
+		g.unlock();
+		proc_.kill();
+		err = "the " + name() + " modulator didn't start within 30 s";
+		return false;
+	}
+	std::string r = ready_;
+	g.unlock();
+	if (r.rfind("READY", 0) != 0) {
+		proc_.kill();
+		err = r.size() > 6 ? r.substr(6) : "the " + name() + " modulator stopped";
+		return false;
+	}
+	log(name() + " ready (" + r.substr(std::min<size_t>(6, r.size())) + "), stream " + fmt(ts_k_, 3) + " kbit/s, carrier muted");
+	return true;
+}
+
+void HelperRadio::set_ptt(bool on)
+{
+	proc_.write_line(on ? "ptt 1" : "ptt 0");
+}
+
+void HelperRadio::set_gain(double db)
+{
+	proc_.write_line("gain " + fmt(std::min(db, limit_db_), 2));
+}
+
+void HelperRadio::set_frequency(double mhz)
+{
+	proc_.write_line("freq " + fmt(std::round(mhz * 1e6), 0));
+}
+
+void HelperRadio::close()
+{
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (closing_)
+			return;
+		closing_ = true;
+	}
+	if (proc_.running()) {
+		proc_.write_line("ptt 0");
+		proc_.stop(4000);
+		log(name() + " stopped.");
+	} else {
+		proc_.kill();
+	}
 }
 
 } // namespace datvtx
