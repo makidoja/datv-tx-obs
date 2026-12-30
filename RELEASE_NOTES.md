@@ -1,5 +1,20 @@
 # DATV-TX for OBS - release notes
 
+## DATV-TX for OBS 0.3.0
+
+**Remote control for repeaters and scripts, through OBS's own WebSocket server** (idea from DL5BCA for the DB0OV repeater).
+
+- **Vendor requests:** under the vendor name `datv-tx`, for `CallVendorRequest`:
+  - `Start` (optionally with settings) and `Stop`;
+  - `GetStatus`: the state, PTT, frequency, symbol rate, power, dBb, and while running the bitrates, buffer, late/dropped pictures and time on air;
+  - `GetSettings` / `SetSettings`: every setting by name. The live ones apply at once; the rest come back in `restart_needed` for the next START;
+  - `SetPtt`, `SetLevel` and `GetEncoders`.
+- **Events:** `TxStateChanged {state, ptt}`, and `Log {text}` for each line of the dock's log.
+- **Python example:** `examples/datvtx_remote.py`, using `obsws-python`.
+- **UDP port:** now set in the dock (default 8282), for the Pluto F5OEO and UDP-only.
+- **Lip sync:** saved with the other settings.
+- **Help:** a new Remote control section.
+
 ## DATV-TX for OBS 0.2.0
 
 The first release. Transmit DATV (DVB-S and DVB-S2) straight from OBS Studio, with no DATV-TX, FFmpeg or any other program running.

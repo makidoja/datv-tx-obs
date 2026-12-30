@@ -2,7 +2,7 @@
 
 Transmit DATV (DVB-S and DVB-S2) straight from OBS Studio. You don't need DATV-TX, FFmpeg or any other program: OBS encodes the picture and sound, the plugin builds the transport stream at the exact channel rate, and sends it to the radio.
 
-**0.2.0** for Windows (x64) and Linux (Ubuntu 24.04). The full help is in the dock (**HELP**) and in [data/HELP.html](data/HELP.html).
+**0.3.0** for Windows (x64) and Linux (Ubuntu 24.04). The full help is in the dock (**HELP**) and in [data/HELP.html](data/HELP.html).
 
 By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what a DATV plugin for OBS needs.
 
