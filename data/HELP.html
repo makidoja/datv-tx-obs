@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DATV-TX for OBS - Help</title>
+<style>
+  :root { --bg:#0d141e; --panel:#13202f; --text:#dbe4ee; --dim:#8fa3b8; --accent:#4fa0ff; --green:#3cc86e; --amber:#ffb020; --red:#ff5050; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.55 "Segoe UI", system-ui, sans-serif; }
+  header { padding:28px 32px 18px; border-bottom:1px solid #22344a; }
+  header h1 { margin:0; font-size:26px; }
+  header p { margin:6px 0 0; color:var(--dim); }
+  .wrap { display:flex; gap:28px; padding:0 32px 60px; }
+  nav { position:sticky; top:0; align-self:flex-start; min-width:210px; padding-top:22px; }
+  nav a { display:block; color:var(--dim); text-decoration:none; padding:3px 0; font-size:14px; }
+  nav a:hover { color:var(--accent); }
+  main { max-width:860px; }
+  h2 { margin:34px 0 10px; font-size:20px; border-bottom:1px solid #22344a; padding-bottom:6px; }
+  h3 { margin:22px 0 6px; font-size:16px; color:#fff; }
+  a { color:var(--accent); }
+  code, kbd { background:#1c2c40; border-radius:4px; padding:1px 5px; font:13px Consolas, monospace; }
+  table { border-collapse:collapse; width:100%; margin:8px 0 12px; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid #22344a; vertical-align:top; }
+  th { color:var(--dim); font-weight:600; }
+  .note { background:var(--panel); border-left:3px solid var(--accent); padding:10px 14px; margin:12px 0; border-radius:4px; }
+  .warn { border-left-color:var(--amber); }
+  .g { color:var(--green); } .a { color:var(--amber); } .r { color:var(--red); }
+  @media (max-width:800px) { nav { display:none; } .wrap { padding:0 16px 40px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>DATV-TX for OBS</h1>
+  <p>Transmit DATV (DVB-S and DVB-S2) straight from OBS Studio. By Jim M0CKE.</p>
+</header>
+<div class="wrap">
+<nav>
+  <a href="#start">Getting started</a>
+  <a href="#dock">The dock</a>
+  <a href="#radios">Radios</a>
+  <a href="#signal">Signal settings</a>
+  <a href="#picture">Picture and sound</a>
+  <a href="#spectrum">QO-100 spectrum</a>
+  <a href="#level">LEVEL and power</a>
+  <a href="#guide">Guide (EIT)</a>
+  <a href="#status">Status lines</a>
+  <a href="#tips">Settings that work</a>
+  <a href="#trouble">Troubleshooting</a>
+  <a href="#files">Files and folders</a>
+  <a href="#credits">Credits</a>
+</nav>
+<main>
+
+<h2 id="start">Getting started</h2>
+<p>The plugin does the whole job inside OBS. OBS encodes the picture and sound, the plugin builds the transport stream at the exact rate of your channel, and sends it to the radio. You don't need DATV-TX, FFmpeg or any other program.</p>
+<ol>
+  <li>Open the dock from <b>Docks → DATV-TX</b>. You can drag it anywhere, or float it.</li>
+  <li>Under <b>Station</b>, enter your callsign. It's the service name receivers show.</li>
+  <li>Under <b>Radio</b>, choose your radio, then set the frequency and the power limit. See <a href="#radios">Radios</a>.</li>
+  <li>Set the signal, for example DVB-S2, QPSK, 333 KS, FEC 2/3. You can also click a channel on the <a href="#spectrum">QO-100 spectrum</a>.</li>
+  <li>Choose an encoder and a picture size. The line under the settings shows the channel rate and the video bitrate you'll get.</li>
+  <li>Press <b>START</b>. The radio is set up and the stream starts, with the carrier muted.</li>
+  <li>Press <b>PTT</b> to go on air, and press it again to come off. <b>STOP</b> mutes the radio first, then stops the stream.</li>
+</ol>
+<div class="note">OBS's own frame rate is set at <b>Settings → Video → Common FPS Values</b>. For QO-100 channels of 333 KS and below, use <b>15 fps</b>. Every picture has a fixed cost in headers and padding, so fewer pictures leave more of the channel for the picture itself.</div>
+
+<h2 id="dock">The dock</h2>
+<table>
+  <tr><th>Control</th><th>What it does</th></tr>
+  <tr><td><b>START / STOP</b></td><td>Starts or stops the radio, OBS's encoders and the stream. Most settings are locked while running.</td></tr>
+  <tr><td><b>PTT</b></td><td>On air or off (carrier unmuted or muted). It shows <b>ON AIR</b> in red while transmitting.</td></tr>
+  <tr><td><b>LEVEL</b></td><td>While on air, brings your signal to the target level against the QO-100 beacon. See <a href="#level">LEVEL</a>.</td></tr>
+  <tr><td><b>Power</b></td><td>The radio's output in dB, live while on air. It never goes above the <b>Power limit</b>.</td></tr>
+  <tr><td><b>HELP</b></td><td>Opens this page.</td></tr>
+</table>
+<p>The settings are saved as you change them, and come back the next time OBS starts.</p>
+
+<h2 id="radios">Radios</h2>
+<table>
+  <tr><th>Radio</th><th>How it's driven</th><th>Notes</th></tr>
+  <tr><td><b>Pluto, F5OEO firmware</b></td><td>Set up over MQTT, stream to UDP port 8282</td><td>Address: usually <code>192.168.2.1</code>. The plugin finds the callsign the Pluto announces itself with. START leaves it muted; PTT unmutes it.</td></tr>
+  <tr><td><b>LimeSDR Mini</b></td><td>Modulator on this PC (libdvbmod), by USB</td><td>Power 0 dB is full TX gain. "Calibrate the LimeSDR at START" adds a few seconds to START. Windows: the FTDI D3XX driver.</td></tr>
+  <tr><td><b>HackRF One</b></td><td>Modulator on this PC, by USB</td><td>Power 0 dB is TX VGA 47 dB. The amplifier tick box adds about 14 dB. Windows: install the <b>WinUSB</b> driver with <a href="https://zadig.akeo.ie/">Zadig</a>.</td></tr>
+  <tr><td><b>BATC Muntjac</b></td><td>Modulator on this PC, by USB serial</td><td>DVB-S2 QPSK or 8PSK only (no 8PSK at 1000 KS), 125, 250, 333, 500 or 1000 KS; 389.5-510, 770-1030 and 2390-2490 MHz. Power 0 dB is 0.20. Leave <b>Device</b> blank to find it by USB (2E8A:000A), or enter its port (<code>COM5</code>, <code>/dev/ttyACM0</code>). For LO calibration, copy its <code>&lt;serial&gt;.mjo</code> file from the Portsdown into the <a href="#files">settings folder</a>.</td></tr>
+  <tr><td><b>Pluto, standard firmware</b></td><td>Modulator on this PC, samples to the Pluto by libiio</td><td>Address: the Pluto's IP, or <code>usb</code>.</td></tr>
+  <tr><td><b>UDP stream only</b></td><td>The transport stream to any address and port</td><td>For Portsdown, a LibreSDR running Tezuka in stream mode, or a PC. No radio control and no PTT.</td></tr>
+</table>
+<p>For the LimeSDR, HackRF, Muntjac and the standard Pluto, the plugin runs DATV-TX's modulator helper (<code>datvtx_mod</code>, F5OEO's libdvbmod), which comes with the plugin. The helper reports the exact stream rate, and the plugin sends at exactly that rate. If a radio won't start, the dock's log shows the modulator's own message, such as "no LimeSDR found" or "could not load LimeSuite.dll".</p>
+<div class="note">On Linux, install the driver libraries once: <code>sudo apt install limesuite hackrf libiio0</code>.</div>
+
+<h2 id="signal">Signal settings</h2>
+<table>
+  <tr><th>Setting</th><th>Choices</th></tr>
+  <tr><td>Standard</td><td>DVB-S2, or DVB-S (QPSK only, roll-off 0.35)</td></tr>
+  <tr><td>Modulation</td><td>QPSK, 8PSK, 16APSK, 32APSK (DVB-S2)</td></tr>
+  <tr><td>Symbol rate</td><td>Pick from the list or type any rate in KS</td></tr>
+  <tr><td>FEC</td><td>The valid code rates for the modulation</td></tr>
+  <tr><td>Pilots, Frames</td><td>DVB-S2 pilots, and long or short frames</td></tr>
+  <tr><td>Roll-off</td><td>0.20 or 0.15 (the Pluto F5OEO filter); the modulator radios also take 0.25 and 0.35</td></tr>
+</table>
+<p>For signals of 35 KS and narrower, the plugin uses DG7NDV's narrow-band settings: PCR every 100 ms, PAT/PMT every 2 s, the SDT every 5 s and the guide every 10 s.</p>
+
+<h2 id="picture">Picture and sound</h2>
+<table>
+  <tr><th>Encoder</th><th>Notes</th></tr>
+  <tr><td><b>H.264</b> x264, NVENC, AMF, QuickSync</td><td>Whatever your OBS and graphics card offer.</td></tr>
+  <tr><td><b>H.265</b> x265 (DATV-TX)</td><td>The plugin's own software H.265 encoder (OBS has none of its own). It works hard: if pictures are dropped, use a smaller size or 15 fps.</td></tr>
+  <tr><td><b>H.265</b> hardware</td><td>NVENC, AMF or QuickSync H.265, if your graphics card has them.</td></tr>
+  <tr><td><b>AV1</b> SVT-AV1, AOM</td><td>OBS's software AV1 encoders. SVT-AV1 runs capped, as in DATV-TX, so it can't overfill the channel. AV1 is carried the way FFmpeg does it, which is what DATV-OT and OpenTuner decode.</td></tr>
+</table>
+<ul>
+  <li><b>Size:</b> the picture is scaled to this size. For 333 KS, 960 × 540 or smaller is usually best.</li>
+  <li><b>Frame rate:</b> OBS's rate, or a half, a third or a quarter of it.</li>
+  <li><b>Keyframe every:</b> how often a full picture is sent, which is how long a receiver waits for the picture after it locks.</li>
+  <li><b>Sound:</b> AAC from OBS's first audio track.</li>
+  <li><b>Lip sync:</b> a plus value delays the sound, a minus value brings it forward. It works while on air.</li>
+</ul>
+<p>The video bitrate is worked out from everything in the channel that isn't video: the tables, the PCR, the guide, the sound and each picture's headers. That leaves room for the encoder to wander about 5 % without overfilling the channel.</p>
+
+<h2 id="spectrum">QO-100 spectrum</h2>
+<p>Tick <b>QO-100 spectrum (BATC)</b> to show the BATC wideband spectrum in the dock, with the channel plan under it. That's the same picture as m0dts' QO-100 WB Live Tune, OpenTuner and DATV-TX.</p>
+<ul>
+  <li><b>Click a channel</b> to set the uplink frequency and symbol rate. Hovering shows the downlink and uplink frequencies.</li>
+  <li>The red bars in the bottom row are DG7NDV's narrow in-between channels, for 66 KS and below.</li>
+  <li>While on air, a click changes only the frequency. To change the symbol rate, STOP and START.</li>
+  <li>Your channel is marked in amber, or red while on air. The level against the beacon is shown in dBb: <span class="g">green</span> is fine, <span class="a">amber</span> is -0.9 to -0.6 dBb, and <span class="r">red</span> is -0.5 dBb or more, which is over power.</li>
+</ul>
+<p>The uplink is the downlink minus 8089.5 MHz.</p>
+
+<h2 id="level">LEVEL and power</h2>
+<p><b>LEVEL</b> works while on air. Every 4 s it moves the power towards your target against the beacon, in steps of 0.25 dB, at most 1 dB at a time and never above the power limit. When it gets there it holds. The targets go by symbol rate, under <b>QO-100 level → Targets</b>:</p>
+<p><code>66=+1.0; 125=+0.5; 250=0; 333=0; 500=-0.8</code></p>
+<p>Each entry reads "up to this many KS = this many dBb". The first entry at or above your symbol rate is the one used.</p>
+<p><b>Turn the power down while over the beacon:</b> if the signal stays at -0.5 dBb or more for 5 s, the power is turned down 0.5 dB every 5 s until it's back in the amber.</p>
+<div class="note warn">Please keep below the beacon. The BATC guidance for QO-100 is that no DATV signal should be stronger than the beacon.</div>
+
+<h2 id="guide">Guide (EIT)</h2>
+<p>The guide is sent as an EIT now/next entry, plus the time (TDT). Receivers such as DATV-OT and OpenTuner show it. It's sent whenever the title or the text has something in it; clear both to turn it off. Changes go out within a second, even while you're on air. The guide packets take the place of null packets, so the channel rate never changes.</p>
+<p>The title and text can use these variables:</p>
+<table>
+  <tr><th>Variable</th><th>Value</th></tr>
+  <tr><td><code>%CALL%</code></td><td>callsign</td></tr>
+  <tr><td><code>%TIME%</code> <code>%TIMES%</code></td><td>local time hh:mm, hh:mm:ss</td></tr>
+  <tr><td><code>%UTC%</code> <code>%DATE%</code></td><td>UTC hh:mm, the date</td></tr>
+  <tr><td><code>%FREQ%</code> <code>%DOWN%</code></td><td>TX frequency, QO-100 downlink (MHz)</td></tr>
+  <tr><td><code>%STD%</code> <code>%MOD%</code> <code>%SR%</code> <code>%FEC%</code></td><td>DVB-S/S2, modulation, symbol rate, FEC</td></tr>
+  <tr><td><code>%PROFILE%</code></td><td>for example <code>333KS QPSK 2/3</code></td></tr>
+  <tr><td><code>%CODEC%</code> <code>%SIZE%</code> <code>%FPS%</code></td><td>H.264 / H.265 / AV1, picture size, frame rate</td></tr>
+  <tr><td><code>%GAIN%</code> <code>%DBB%</code></td><td>power in dB, the signal against the beacon</td></tr>
+  <tr><td><code>%ONAIR%</code> <code>%UPTIME%</code></td><td>time since PTT, time since START (hh:mm)</td></tr>
+</table>
+<p>Example text: <code>%CALL% on %DOWN% MHz, %PROFILE%, %CODEC% %SIZE% - %TIME%</code></p>
+
+<h2 id="status">Status lines</h2>
+<p><b>First line:</b> on air or muted, then:</p>
+<ul>
+  <li>the video and sound bitrates against the channel rate;</li>
+  <li><b>padding</b>: the share of the channel that's null packets;</li>
+  <li><b>buffer</b>: how much is waiting to be sent;</li>
+  <li><b>late</b>: pictures sent after their time;</li>
+  <li><b>dropped</b>: pictures dropped because the channel was overfull.</li>
+</ul>
+<p>A healthy stream shows a few percent of padding, a buffer below the mux delay (about 1200 ms at 333 KS), and no late or dropped pictures.</p>
+<p><b>Second line:</b> the measured PCR interval and the guide packet count. The PCR is exact, because it comes from the channel clock itself. On QO-100 this line also warns when you're over power.</p>
+
+<h2 id="tips">Settings that work</h2>
+<table>
+  <tr><th>Channel</th><th>Signal</th><th>Picture</th><th>Sound</th></tr>
+  <tr><td>QO-100 narrow</td><td>333 KS QPSK 2/3</td><td>H.265 or AV1, 960 × 540 or 768 × 432, 15 fps</td><td>24-32 kbit/s</td></tr>
+  <tr><td>QO-100 narrow</td><td>250 KS QPSK 2/3</td><td>H.265 or AV1, 640 × 360, 15 fps</td><td>24 kbit/s</td></tr>
+  <tr><td>QO-100 narrow</td><td>125 KS QPSK 2/3</td><td>H.265 or AV1, 480 × 270, 10-15 fps</td><td>16-24 kbit/s</td></tr>
+  <tr><td>QO-100 wide</td><td>1000-1500 KS QPSK 3/4</td><td>H.264 or H.265, 1280 × 720, 25-30 fps</td><td>64 kbit/s</td></tr>
+</table>
+
+<h2 id="trouble">Troubleshooting</h2>
+<h3>The receiver locks but shows no picture</h3>
+<p>Look at the first status line. If <b>late</b> or <b>dropped</b> is climbing, the encoder can't keep up or the channel is overfull: use a smaller picture or 15 fps. A slower encoder preset also helps. If both stay at 0, send me the dock's log and the OBS log.</p>
+<h3>The spectrum says "retrying"</h3>
+<p>The BATC feed (<code>wss://eshail.batc.org.uk/wb/fft</code>) couldn't be reached. Check that this PC has internet access and that a firewall isn't blocking OBS.</p>
+<h3>START fails</h3>
+<ul>
+  <li><b>Pluto, F5OEO:</b> check the address and that it's the F5OEO firmware with MQTT on port 1883.</li>
+  <li><b>LimeSDR / HackRF:</b> "not found" means USB or the driver. "Could not load" means the driver library is missing (on Linux, the apt install above).</li>
+  <li><b>Muntjac:</b> check the port and the frequency range.</li>
+</ul>
+<h3>Where is the dock?</h3>
+<p><b>Docks → DATV-TX</b>. If it isn't listed, the plugin didn't load. The OBS log (<b>Help → Log Files</b>) says why; look for <code>[datv-tx-obs]</code>.</p>
+<h3>Reporting problems</h3>
+<p>Please send the dock's log, and the OBS log (<b>Help → Log Files → Upload Current Log File</b>), to <a href="mailto:jim@m0cke.co.uk">jim@m0cke.co.uk</a>.</p>
+
+<h2 id="files">Files and folders</h2>
+<table>
+  <tr><th>What</th><th>Windows</th><th>Linux</th></tr>
+  <tr><td>The plugin</td><td><code>C:\ProgramData\obs-studio\plugins\datv-tx-obs</code></td><td><code>/usr/lib/x86_64-linux-gnu/obs-plugins</code></td></tr>
+  <tr><td>Settings, and Muntjac <code>.mjo</code> files</td><td><code>%APPDATA%\obs-studio\plugin_config\datv-tx-obs</code></td><td><code>~/.config/obs-studio/plugin_config/datv-tx-obs</code></td></tr>
+</table>
+<p>To remove the plugin on Windows, use <b>Settings → Apps → DATV-TX for OBS → Uninstall</b>. Your settings are kept.</p>
+
+<h2 id="credits">Credits</h2>
+<ul>
+  <li>Written by Jim M0CKE, from scratch, with G4EML's OBS-DATV-TX as a guide to what a DATV plugin for OBS needs.</li>
+  <li>The modulator: F5OEO's libdvbmod, through DATV-TX's helper.</li>
+  <li>The BATC wideband spectrum and the QO-100 band plan: BATC, and m0dts' QO-100 WB Live Tune.</li>
+  <li>Narrow-band settings, the in-between channels and the guide variables: DG7NDV.</li>
+  <li>x265 and the OBS project.</li>
+</ul>
+<p>If you'd like to support the work: <a href="https://ko-fi.com/m0cke">ko-fi.com/m0cke</a>. GPL-3.0-or-later. Source: <a href="https://github.com/makidoja/datv-tx-obs">github.com/makidoja/datv-tx-obs</a></p>
+</main>
+</div>
+</body>
+</html>

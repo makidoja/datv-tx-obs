@@ -279,6 +279,22 @@ jobs:
           config: ${{ needs.check-event.outputs.config }}
           package: ${{ fromJSON(needs.check-event.outputs.package) }}
 
+      - name: Windows installer (Inno Setup) 📦
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          $ver = '${{ steps.setup.outputs.pluginVersion }}'
+          $cfg = '${{ needs.check-event.outputs.config }}'
+          $dir = Join-Path $env:GITHUB_WORKSPACE "release\$cfg\datv-tx-obs"
+          if (-not (Test-Path "$dir\bin\64bit\datv-tx-obs.dll")) { Get-ChildItem -Recurse release | Select-Object -First 40 | ForEach-Object { $_.FullName }; throw "plugin not found in $dir" }
+          if (-not (Test-Path "$dir\data\modulator\datvtx_mod.exe")) { throw 'the modulator is missing from the package' }
+          if (-not (Test-Path "$dir\data\HELP.html")) { throw 'HELP.html is missing from the package' }
+          & $iscc "/DMyAppVersion=$ver" "/DMyBuildDir=$dir" 'installer\datv-tx-obs.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          Get-ChildItem release\*.exe
+
       - name: Upload Artifacts 📡
         uses: actions/upload-artifact@v4
         with:

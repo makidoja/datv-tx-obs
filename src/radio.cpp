@@ -121,6 +121,8 @@ bool F5oeoRadio::open(const Config &c, std::string &err)
 		else if (cfg_root_.empty() && heard_call_ != my_call_)
 			log("This Pluto answers to \"" + heard_call_ + "\": sending commands to cmd/pluto/" + heard_call_ + ".");
 	}
+	if (c.rolloff > 0.21)
+		log("The F5OEO firmware has roll-off 0.20 or 0.15 only: sending 0.20.");
 	for (auto &kv : commands(c))
 		cmd(kv.first, kv.second);
 	log("Pluto set up: " + std::string(c.dvbs2 ? "DVB-S2 " : "DVB-S ") + c.constel + " " + std::to_string(c.sr_ks) + " KS FEC " + c.fec + ", " +

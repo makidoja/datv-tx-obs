@@ -2,7 +2,7 @@
 
 Transmit DATV (DVB-S and DVB-S2) straight from OBS Studio. You don't need DATV-TX, FFmpeg or any other program: OBS encodes the picture and sound, the plugin builds the transport stream at the exact channel rate, and sends it to the radio.
 
-**Status: 0.1, first test build.** Windows (x64) and Linux (Ubuntu 24.04).
+**0.2.0** for Windows (x64) and Linux (Ubuntu 24.04). The full help is in the dock (**HELP**) and in [data/HELP.html](data/HELP.html).
 
 By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what a DATV plugin for OBS needs.
 
@@ -49,14 +49,12 @@ By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what 
 
 ## Install
 
-Download the build for your system from the [Releases](https://github.com/makidoja/datv-tx-obs/releases) page, or from the latest run on the [Actions](https://github.com/makidoja/datv-tx-obs/actions) page.
+Download from the [Releases](https://github.com/makidoja/datv-tx-obs/releases) page.
 
-- **Windows:** unzip the file into `C:\ProgramData\obs-studio\plugins\`, so that you have `C:\ProgramData\obs-studio\plugins\datv-tx-obs\bin\64bit\datv-tx-obs.dll`. If there's an installer (.exe), run that instead.
-- **Linux (Ubuntu 24.04):** install the `.deb`.
+- **Windows:** close OBS and run `datv-tx-obs-<version>-windows-x64-Installer.exe`. It installs to `C:\ProgramData\obs-studio\plugins\datv-tx-obs`, where OBS updates leave it alone. To remove it, use Settings → Apps. The zip has the same files, for a manual install.
+- **Linux (Ubuntu 24.04):** install the `.deb`. For the LimeSDR, HackRF and standard Pluto, also run `sudo apt install limesuite hackrf libiio0`.
 
-Then start OBS and open the dock from **Docks → DATV-TX**.
-
-OBS 31 or later is needed.
+Then start OBS and open the dock from **Docks → DATV-TX**. OBS 31 or later is needed.
 
 ## Use
 

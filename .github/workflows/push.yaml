@@ -48,6 +48,10 @@ jobs:
             *) echo 'validTag=false' >> $GITHUB_OUTPUT ;;
           esac
 
+      - name: Checkout (release notes) 🛒
+        uses: actions/checkout@v4
+        if: fromJSON(steps.check.outputs.validTag)
+
       - name: Download Build Artifacts 📥
         uses: actions/download-artifact@v4
         if: fromJSON(steps.check.outputs.validTag)
@@ -93,16 +97,24 @@ jobs:
             echo "    ${file##*/}: $(sha256sum "${file}" | cut -d " " -f 1)" >> ${{ github.workspace }}/CHECKSUMS.txt
           done
 
+      - name: Release Notes 📝
+        if: fromJSON(steps.check.outputs.validTag)
+        run: |
+          # the newest section of RELEASE_NOTES.md, then the checksums
+          git_notes="$(awk '/^## /{n++} n==1' "${{ github.workspace }}/RELEASE_NOTES.md" | tail -n +2)"
+          { echo "${git_notes}"; echo; cat "${{ github.workspace }}/CHECKSUMS.txt"; } > "${{ github.workspace }}/RELEASE_BODY.md"
+          cat "${{ github.workspace }}/RELEASE_BODY.md"
+
       - name: Create Release 🛫
         if: fromJSON(steps.check.outputs.validTag)
         id: create_release
         uses: softprops/action-gh-release@9d7c94cfd0a1f3ed45544c887983e9fa900f0564
         with:
-          draft: true
+          draft: false
           prerelease: ${{ fromJSON(steps.check.outputs.prerelease) }}
           tag_name: ${{ steps.check.outputs.version }}
           name: ${{ needs.build-project.outputs.pluginName }} ${{ steps.check.outputs.version }}
-          body_path: ${{ github.workspace }}/CHECKSUMS.txt
+          body_path: ${{ github.workspace }}/RELEASE_BODY.md
           files: |
             ${{ github.workspace }}/*.exe
             ${{ github.workspace }}/*.zip

@@ -10,6 +10,8 @@
 #include <util/platform.h>
 
 #include <QCheckBox>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDoubleSpinBox>
@@ -110,6 +112,17 @@ void Dock::build()
 	top->addWidget(start_, 2);
 	top->addWidget(ptt_, 2);
 	top->addWidget(level_, 1);
+	auto help = new QPushButton("HELP");
+	help->setMinimumHeight(34);
+	help->setToolTip("Open the DATV-TX for OBS help");
+	connect(help, &QPushButton::clicked, this, [] {
+		char *f = obs_module_file("HELP.html");
+		if (f) {
+			QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(f)));
+			bfree(f);
+		}
+	});
+	top->addWidget(help, 1);
 	outer->addLayout(top);
 
 	auto glay = new QHBoxLayout();
@@ -204,6 +217,9 @@ void Dock::build()
 	rolloff_ = new QComboBox();
 	rolloff_->addItem("0.20", 0.20);
 	rolloff_->addItem("0.15", 0.15);
+	rolloff_->addItem("0.25", 0.25);
+	rolloff_->addItem("0.35", 0.35);
+	rolloff_->setToolTip("Pluto F5OEO: 0.20 or 0.15. LimeSDR, HackRF, standard Pluto: 0.20, 0.25 or 0.35. Muntjac: any of these.");
 	fs->addRow("Standard", standard_);
 	fs->addRow("Modulation", constel_);
 	fs->addRow("Symbol rate", sr_);
@@ -495,7 +511,13 @@ void Dock::to_form()
 	fec_->setCurrentIndex(fi >= 0 ? fi : 0);
 	pilots_->setChecked(cfg_.pilots);
 	frames_->setCurrentIndex(cfg_.short_frames ? 1 : 0);
-	rolloff_->setCurrentIndex(cfg_.rolloff < 0.175 ? 1 : 0);
+	{
+		int ri = 0;
+		for (int i = 0; i < rolloff_->count(); i++)
+			if (std::fabs(rolloff_->itemData(i).toDouble() - cfg_.rolloff) < 0.01)
+				ri = i;
+		rolloff_->setCurrentIndex(ri);
+	}
 	int ei = encoder_->findData(QString::fromStdString(cfg_.video_encoder));
 	if (ei < 0)
 		ei = encoder_->findData(QString("obs_x264"));
