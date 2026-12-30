@@ -74,7 +74,7 @@ private:
 	QLabel *radio_help_;
 	QFormLayout *radio_form_;
 	QDoubleSpinBox *freq_, *gain_, *limit_;
-	QSpinBox *audio_, *keyint_, *lips_;
+	QSpinBox *audio_, *keyint_, *lips_, *port_;
 	QCheckBox *pilots_;
 	QPushButton *start_, *ptt_;
 	QSlider *gain_slider_;

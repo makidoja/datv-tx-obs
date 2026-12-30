@@ -82,12 +82,12 @@
 <h2 id="radios">Radios</h2>
 <table>
   <tr><th>Radio</th><th>How it's driven</th><th>Notes</th></tr>
-  <tr><td><b>Pluto, F5OEO firmware</b></td><td>Set up over MQTT, stream to UDP port 8282</td><td>Address: usually <code>192.168.2.1</code>. The plugin finds the callsign the Pluto announces itself with. START leaves it muted; PTT unmutes it.</td></tr>
+  <tr><td><b>Pluto, F5OEO firmware</b></td><td>Set up over MQTT, stream to UDP (port 8282 unless you change <b>UDP port</b>)</td><td>Address: usually <code>192.168.2.1</code>. The plugin finds the callsign the Pluto announces itself with. START leaves it muted; PTT unmutes it.</td></tr>
   <tr><td><b>LimeSDR Mini</b></td><td>Modulator on this PC (libdvbmod), by USB</td><td>Power 0 dB is full TX gain. "Calibrate the LimeSDR at START" adds a few seconds to START. Windows: the FTDI D3XX driver.</td></tr>
   <tr><td><b>HackRF One</b></td><td>Modulator on this PC, by USB</td><td>Power 0 dB is TX VGA 47 dB. The amplifier tick box adds about 14 dB. Windows: install the <b>WinUSB</b> driver with <a href="https://zadig.akeo.ie/">Zadig</a>.</td></tr>
   <tr><td><b>BATC Muntjac</b></td><td>Modulator on this PC, by USB serial</td><td>DVB-S2 QPSK or 8PSK only (no 8PSK at 1000 KS), 125, 250, 333, 500 or 1000 KS; 389.5-510, 770-1030 and 2390-2490 MHz. Power 0 dB is 0.20. Leave <b>Device</b> blank to find it by USB (2E8A:000A), or enter its port (<code>COM5</code>, <code>/dev/ttyACM0</code>). For LO calibration, copy its <code>&lt;serial&gt;.mjo</code> file from the Portsdown into the <a href="#files">settings folder</a>.</td></tr>
   <tr><td><b>Pluto, standard firmware</b></td><td>Modulator on this PC, samples to the Pluto by libiio</td><td>Address: the Pluto's IP, or <code>usb</code>.</td></tr>
-  <tr><td><b>UDP stream only</b></td><td>The transport stream to any address and port</td><td>For Portsdown, a LibreSDR running Tezuka in stream mode, or a PC. No radio control and no PTT.</td></tr>
+  <tr><td><b>UDP stream only</b></td><td>The transport stream to any address and <b>UDP port</b></td><td>For Portsdown, a LibreSDR running Tezuka in stream mode, or a PC. No radio control and no PTT.</td></tr>
 </table>
 <p>For the LimeSDR, HackRF, Muntjac and the standard Pluto, the plugin runs DATV-TX's modulator helper (<code>datvtx_mod</code>, F5OEO's libdvbmod), which comes with the plugin. The helper reports the exact stream rate, and the plugin sends at exactly that rate. If a radio won't start, the dock's log shows the modulator's own message, such as "no LimeSDR found" or "could not load LimeSuite.dll".</p>
 <div class="note">On Linux, install the driver libraries once: <code>sudo apt install limesuite hackrf libiio0</code>.</div>

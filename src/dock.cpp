@@ -173,6 +173,9 @@ void Dock::build()
 	radio_->addItem("BATC Muntjac", (int)RadioType::Muntjac);
 	radio_->addItem("Pluto, standard firmware", (int)RadioType::PlutoStd);
 	radio_->addItem("UDP stream only", (int)RadioType::UdpOnly);
+	port_ = new QSpinBox();
+	port_->setRange(1, 65535);
+	port_->setToolTip("UDP port the stream goes to (Pluto F5OEO: 8282)");
 	device_ = new QLineEdit();
 	device_->setPlaceholderText("blank = find it");
 	amp_ = new QCheckBox("HackRF amplifier (+14 dB)");
@@ -193,6 +196,7 @@ void Dock::build()
 	fr->addRow("Radio", radio_);
 	radio_form_ = fr;
 	fr->addRow("Address", host_);
+	fr->addRow("UDP port", port_);
 	fr->addRow("Device", device_);
 	fr->addRow("", amp_);
 	fr->addRow("", cal_);
@@ -321,6 +325,12 @@ void Dock::build()
 	// --- wiring
 	connect(start_, &QPushButton::clicked, this, &Dock::on_start);
 	connect(radio_, &QComboBox::currentIndexChanged, this, [this] { radio_rows(); });
+	connect(port_, &QSpinBox::valueChanged, this, [this](int v) {
+		if (loading_)
+			return;
+		cfg_.udp_port = v;
+		save_settings();
+	});
 	connect(device_, &QLineEdit::editingFinished, this, [this] {
 		cfg_.device = device_->text().trimmed().toStdString();
 		save_settings();
@@ -491,6 +501,7 @@ void Dock::to_form()
 	radio_->setCurrentIndex(radio_->findData((int)cfg_.radio));
 	host_->setText(QString::fromStdString(cfg_.host));
 	device_->setText(QString::fromStdString(cfg_.device));
+	port_->setValue(cfg_.udp_port);
 	amp_->setChecked(cfg_.hackrf_amp);
 	cal_->setChecked(cfg_.lime_calibrate);
 	freq_->setValue(cfg_.freq_mhz);
@@ -551,6 +562,7 @@ void Dock::from_form()
 {
 	cfg_.radio = (RadioType)radio_->currentData().toInt();
 	cfg_.host = host_->text().trimmed().toStdString();
+	cfg_.udp_port = port_->value();
 	cfg_.freq_mhz = freq_->value();
 	cfg_.gain_limit_db = limit_->value();
 	cfg_.gain_db = gain_->value();
@@ -642,7 +654,7 @@ void Dock::refresh_state()
 	ptt_->setText(e.ptt() ? "ON AIR" : "PTT");
 	ptt_->setStyleSheet(e.ptt() ? kPttOn : kPttOff);
 	// what can't change while running
-	for (QWidget *w : std::initializer_list<QWidget *>{radio_, host_, device_, amp_, cal_, standard_, constel_, sr_, fec_, pilots_, frames_, rolloff_,
+	for (QWidget *w : std::initializer_list<QWidget *>{radio_, host_, port_, device_, amp_, cal_, standard_, constel_, sr_, fec_, pilots_, frames_, rolloff_,
 							   encoder_, size_, fps_, keyint_, audio_, call_, provider_})
 		w->setEnabled(stopped);
 	if (stopped)
@@ -699,6 +711,7 @@ void Dock::radio_rows()
 	bool device = t == RadioType::Muntjac;
 	radio_form_->setRowVisible(host_, host);
 	radio_form_->setRowVisible(device_, device);
+	radio_form_->setRowVisible(port_, t == RadioType::PlutoF5oeo || t == RadioType::UdpOnly);
 	radio_form_->setRowVisible(amp_, t == RadioType::HackRf);
 	radio_form_->setRowVisible(cal_, t == RadioType::LimeSdr);
 	QString help;
