@@ -58,12 +58,16 @@ target_sources(
     src/guidevars.cpp
     src/qo100.cpp
     src/batc-feed.cpp
+    src/process.cpp
     src/spectrum.cpp
     src/spectrum.hpp
 )
 
 if(OS_WINDOWS)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32 winhttp)
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32 winhttp setupapi)
+elseif(OS_LINUX)
+  # a missing source file has to fail the build here, not when OBS loads the plugin
+  target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--no-undefined)
 endif()
 
 # x265: OBS has no software H.265 encoder, so the plugin brings its own
