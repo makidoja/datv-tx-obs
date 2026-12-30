@@ -98,6 +98,61 @@ static void write_ts90(uint8_t *b, uint8_t prefix, int64_t t)
 
 // ------------------------------------------------------------------ input
 
+// ---- AV1 OBUs (low-overhead format: header, optional extension, leb128 size)
+
+static bool av1_obu_at(const uint8_t *p, size_t len, size_t at, int &type, size_t &end)
+{
+	if (at >= len)
+		return false;
+	uint8_t h = p[at];
+	type = (h >> 3) & 15;
+	size_t j = at + 1 + ((h >> 2) & 1);
+	if (!(h & 2)) {   // no size field: the OBU runs to the end
+		end = len;
+		return j <= len;
+	}
+	uint64_t size = 0;
+	for (int n = 0; n < 8; n++) {
+		if (j >= len)
+			return false;
+		uint8_t b = p[j++];
+		size |= (uint64_t)(b & 0x7F) << (7 * n);
+		if (!(b & 0x80))
+			break;
+	}
+	if (j + size > len)
+		return false;
+	end = j + (size_t)size;
+	return true;
+}
+
+int av1_obu_type_at(const uint8_t *p, size_t len, size_t at)
+{
+	int t;
+	size_t e;
+	return av1_obu_at(p, len, at, t, e) ? t : -1;
+}
+
+size_t av1_obu_end(const uint8_t *p, size_t len, size_t at)
+{
+	int t;
+	size_t e;
+	return av1_obu_at(p, len, at, t, e) ? e : len;
+}
+
+bool av1_has_obu(const uint8_t *p, size_t len, int type)
+{
+	size_t at = 0;
+	int t;
+	size_t e;
+	while (av1_obu_at(p, len, at, t, e)) {
+		if (t == type)
+			return true;
+		at = e;
+	}
+	return false;
+}
+
 void TsMux::push_video(const uint8_t *data, size_t len, int64_t pts_us, int64_t dts_us, bool keyframe, const uint8_t *header,
 		       size_t header_len)
 {
@@ -111,14 +166,32 @@ void TsMux::push_video(const uint8_t *data, size_t len, int64_t pts_us, int64_t 
 	d.resize(d.size() + 10);
 	write_ts90(&d[9], 3, pts90);
 	write_ts90(&d[14], 1, pes.dts90);
-	// access unit delimiter, then the parameter sets on keyframes
-	if (cfg_.video_type == 0x1B)
-		d.insert(d.end(), {0x00, 0x00, 0x00, 0x01, 0x09, 0xF0});
-	else
-		d.insert(d.end(), {0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50});
-	if (keyframe && header && header_len)
-		d.insert(d.end(), header, header + header_len);
-	d.insert(d.end(), data, data + len);
+	if (cfg_.video_type == kStreamTypeAv1) {
+		// AV1 the way FFmpeg's TS muxer carries it (what DATV-TX sends and DATV-OT / OpenTuner decode):
+		// one temporal unit per PES in low-overhead OBUs, a temporal delimiter first, the sequence header on keyframes
+		bool has_td = av1_obu_type_at(data, len, 0) == 2;
+		if (!has_td)
+			d.insert(d.end(), {0x12, 0x00});
+		size_t at = 0;
+		if (has_td)   // keep the encoder's delimiter first
+			at = av1_obu_end(data, len, 0);
+		d.insert(d.end(), data, data + at);
+		if (keyframe && header && header_len && !av1_has_obu(data, len, 1)) {
+			size_t skip = (header[0] & 0x80) ? 4 : 0;   // av1C box: marker byte, then 3 bytes, then the OBUs
+			if (header_len > skip)
+				d.insert(d.end(), header + skip, header + header_len);
+		}
+		d.insert(d.end(), data + at, data + len);
+	} else {
+		// access unit delimiter, then the parameter sets on keyframes
+		if (cfg_.video_type == kStreamTypeH264)
+			d.insert(d.end(), {0x00, 0x00, 0x00, 0x01, 0x09, 0xF0});
+		else
+			d.insert(d.end(), {0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50});
+		if (keyframe && header && header_len)
+			d.insert(d.end(), header, header + header_len);
+		d.insert(d.end(), data, data + len);
+	}
 
 	std::lock_guard<std::mutex> l(m_);
 	video_bytes_ += len;

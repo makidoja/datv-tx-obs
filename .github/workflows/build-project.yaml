@@ -173,6 +173,15 @@ jobs:
           "pluginName=${ProductName}" >> $env:GITHUB_OUTPUT
           "pluginVersion=${ProductVersion}" >> $env:GITHUB_OUTPUT
 
+      - name: x265 (vcpkg)
+        shell: pwsh
+        run: |
+          # x265 for the plugin's own H.265 encoder: static, with its assembly (vcpkg brings NASM)
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install x265:x64-windows-static-md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "X265_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md" >> $env:GITHUB_ENV
+          Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md\lib"
+
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
         with:

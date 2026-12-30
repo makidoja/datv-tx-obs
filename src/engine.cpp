@@ -5,6 +5,8 @@
 #include <obs-module.h>
 #include <plugin-support.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -87,10 +89,11 @@ std::vector<std::pair<std::string, std::string>> Engine::video_encoders()
 		if (caps & (OBS_ENCODER_CAP_DEPRECATED | OBS_ENCODER_CAP_INTERNAL))
 			continue;
 		const char *codec = obs_get_encoder_codec(id);
-		if (!codec || (strcmp(codec, "h264") != 0 && strcmp(codec, "hevc") != 0))
+		if (!codec || (strcmp(codec, "h264") != 0 && strcmp(codec, "hevc") != 0 && strcmp(codec, "av1") != 0))
 			continue;
 		const char *name = obs_encoder_get_display_name(id);
-		std::string label = std::string(strcmp(codec, "hevc") == 0 ? "H.265  " : "H.264  ") + (name ? name : id);
+		const char *tag = strcmp(codec, "hevc") == 0 ? "H.265  " : strcmp(codec, "av1") == 0 ? "AV1    " : "H.264  ";
+		std::string label = std::string(tag) + (name ? name : id);
 		v.emplace_back(id, label);
 	}
 	return v;
@@ -171,6 +174,7 @@ void Engine::start_obs(const Config &c)
 		codec = "h264";
 	}
 	bool hevc = strcmp(codec, "hevc") == 0;
+	bool av1 = strcmp(codec, "av1") == 0;
 	const char *dn = obs_encoder_get_display_name(id.c_str());
 	encoder_name_ = dn ? dn : id;
 
@@ -180,6 +184,19 @@ void Engine::start_obs(const Config &c)
 	obs_data_set_string(vs, "rate_control", "CBR");
 	obs_data_set_int(vs, "keyint_sec", c.keyint_s);
 	obs_data_set_int(vs, "bf", 0);
+	if (id == "ffmpeg_svt_av1") {
+		// SVT-AV1's CBR overshoots by up to ~70 % on busy pictures and overfills the channel. Capped CRF does not:
+		// CRF 30 with a ceiling (mbr) at 93 % of the video budget, a short hierarchy for low delay (as DATV-TX).
+		obs_data_set_string(vs, "rate_control", "CQP");
+		obs_data_set_int(vs, "cqp", 30);
+		obs_data_set_int(vs, "preset", 9);
+		char opts[160];
+		snprintf(opts, sizeof(opts), "svtav1-params=tune=0:hierarchical-levels=3:mbr=%d",
+			 (int)std::max(10.0, std::floor(video_k_ * 0.93)));
+		obs_data_set_string(vs, "ffmpeg_opts", opts);
+	} else if (id == "ffmpeg_aom_av1") {
+		obs_data_set_int(vs, "preset", 8);   // cpu-used 8: the fastest realtime setting
+	}
 	venc_ = obs_video_encoder_create(id.c_str(), "DATV-TX video", vs, nullptr);
 	obs_data_release(vs);
 	obs_data_t *as = obs_data_create();
@@ -209,7 +226,7 @@ void Engine::start_obs(const Config &c)
 	m.network_id = c.network_id;
 	m.service_name = c.callsign;
 	m.provider = c.provider;
-	m.video_type = hevc ? 0x24 : 0x1B;
+	m.video_type = av1 ? kStreamTypeAv1 : hevc ? kStreamTypeHevc : kStreamTypeH264;
 	m.has_audio = true;
 	audio_t *audio = obs_get_audio();
 	m.audio_rate = (int)audio_output_get_sample_rate(audio);

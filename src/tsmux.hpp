@@ -18,12 +18,18 @@
 
 namespace datvtx {
 
+constexpr uint8_t kStreamTypeH264 = 0x1B, kStreamTypeHevc = 0x24, kStreamTypeAv1 = 0x06;   // AV1: private data, as FFmpeg
+
+int av1_obu_type_at(const uint8_t *p, size_t len, size_t at);
+size_t av1_obu_end(const uint8_t *p, size_t len, size_t at);
+bool av1_has_obu(const uint8_t *p, size_t len, int type);
+
 struct MuxConfig {
 	double bps = 440000;               // channel TS rate, bit/s
 	int video_pid = 256, audio_pid = 257, pmt_pid = 4095;
 	int service_id = 1, ts_id = 4095, network_id = 1;
 	std::string service_name = "DATV", provider = "DATV-TX";
-	uint8_t video_type = 0x1B;         // 0x1B H.264, 0x24 H.265
+	uint8_t video_type = kStreamTypeH264;
 	bool has_audio = true;
 	int audio_rate = 48000, audio_channels = 2;
 	int pcr_ms = 20, pat_ms = 100, sdt_ms = 1000;

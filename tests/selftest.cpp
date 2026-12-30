@@ -260,6 +260,93 @@ static void test_mux()
 	       pcrs, worst_err_ns, nul);
 }
 
+static std::vector<uint8_t> first_video_es(const std::vector<uint8_t> &ts, int vpid)
+{
+	std::vector<uint8_t> es;
+	bool in = false;
+	for (size_t i = 0; i + 188 <= ts.size(); i += 188) {
+		const uint8_t *p = &ts[i];
+		if (pid_of(p) != vpid || !(p[3] & 0x10))
+			continue;
+		if (p[1] & 0x40) {
+			if (in)
+				break;
+			in = true;
+		}
+		if (!in)
+			continue;
+		size_t o = (p[3] & 0x20) ? 5 + p[4] : 4;
+		es.insert(es.end(), p + o, p + 188);
+	}
+	if (es.size() > 9)
+		es.erase(es.begin(), es.begin() + 9 + es[8]);
+	return es;
+}
+
+static void test_av1()
+{
+	// OBU helpers
+	const uint8_t td[] = {0x12, 0x00};
+	const uint8_t seq[] = {0x0A, 0x03, 0x00, 0x00, 0x00};
+	const uint8_t frame[] = {0x32, 0x04, 1, 2, 3, 4};   // OBU_FRAME
+	std::vector<uint8_t> pkt(frame, frame + sizeof(frame));
+	CHECK(av1_obu_type_at(pkt.data(), pkt.size(), 0) == 6, "frame OBU type");
+	CHECK(!av1_has_obu(pkt.data(), pkt.size(), 1), "no sequence header in a plain frame");
+
+	for (int variant = 0; variant < 3; variant++) {
+		MuxConfig m;
+		m.bps = 440000;
+		m.video_type = kStreamTypeAv1;
+		TsMux mux;
+		mux.configure_for_test(m);
+		std::vector<uint8_t> data, hdr;
+		if (variant == 1)   // encoder sends its own delimiter
+			data.insert(data.end(), td, td + 2);
+		data.insert(data.end(), frame, frame + sizeof(frame));
+		if (variant == 2) {   // header as an av1C box
+			hdr = {0x81, 0x00, 0x0C, 0x00};
+		}
+		hdr.insert(hdr.end(), seq, seq + sizeof(seq));
+		uint64_t t0 = 1000000000ull;
+		mux.push_video(data.data(), data.size(), (int64_t)(t0 / 1000), (int64_t)(t0 / 1000), true, hdr.data(), hdr.size());
+		std::vector<uint8_t> ts;
+		mux.build_for_test(t0, 50, ts);
+		auto es = first_video_es(ts, m.video_pid);
+		std::vector<uint8_t> want(td, td + 2);
+		want.insert(want.end(), seq, seq + sizeof(seq));
+		want.insert(want.end(), frame, frame + sizeof(frame));
+		CHECK(es.size() >= want.size() && memcmp(es.data(), want.data(), want.size()) == 0,
+		      "AV1 variant %d: delimiter, sequence header, frame", variant);
+		// PMT: private data stream type, no descriptors (FFmpeg's form)
+		for (size_t i = 0; i + 188 <= ts.size(); i += 188) {
+			const uint8_t *p = &ts[i];
+			if (pid_of(p) == m.pmt_pid && (p[1] & 0x40)) {
+				const uint8_t *sec = p + 5 + p[4];
+				int pil = ((sec[10] & 0x0F) << 8) | sec[11];
+				const uint8_t *es0 = sec + 12 + pil;
+				CHECK(es0[0] == 0x06 && (((es0[3] & 0x0F) << 8) | es0[4]) == 0, "AV1 PMT entry 0x06, no descriptors");
+				break;
+			}
+		}
+	}
+	// a keyframe that already has its sequence header gets no second one
+	{
+		MuxConfig m;
+		m.video_type = kStreamTypeAv1;
+		TsMux mux;
+		mux.configure_for_test(m);
+		std::vector<uint8_t> data(td, td + 2);
+		data.insert(data.end(), seq, seq + sizeof(seq));
+		data.insert(data.end(), frame, frame + sizeof(frame));
+		mux.push_video(data.data(), data.size(), 1000000, 1000000, true, seq, sizeof(seq));
+		std::vector<uint8_t> ts;
+		mux.build_for_test(1000000000ull, 50, ts);
+		auto es = first_video_es(ts, m.video_pid);
+		CHECK(es.size() == data.size() && memcmp(es.data(), data.data(), data.size()) == 0,
+		      "no repeated sequence header");
+	}
+}
+
 static void test_mqtt()
 {
 	auto c = Mqtt::connect_packet("datvtx-obs", 30);
@@ -329,6 +416,7 @@ int main()
 	test_rates();
 	test_config_roundtrip();
 	test_mux();
+	test_av1();
 	test_mqtt();
 	test_commands();
 	test_live();

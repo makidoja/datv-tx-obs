@@ -3,6 +3,9 @@
 #include "dock.hpp"
 #include "engine.hpp"
 #include "net.hpp"
+#ifdef HAVE_X265
+#include "x265-encoder.hpp"
+#endif
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -28,6 +31,9 @@ bool obs_module_load(void)
 {
 	datvtx::net_init();
 	datvtx::Engine::register_output();
+#ifdef HAVE_X265
+	datvtx::register_x265_encoder();
+#endif
 	obs_frontend_add_event_callback(on_frontend_event, nullptr);
 	obs_log(LOG_INFO, "plugin loaded (version %s)", PLUGIN_VERSION);
 	return true;
