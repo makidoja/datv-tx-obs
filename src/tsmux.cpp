@@ -387,7 +387,8 @@ void TsMux::build_packet(uint64_t t_ns, uint8_t *p)
 		p[0] = 0x47;
 		p[1] = (uint8_t)(cfg_.video_pid >> 8);
 		p[2] = (uint8_t)cfg_.video_pid;
-		p[3] = (uint8_t)(0x20 | (cc_video_ & 0x0F));
+		// no payload: the continuity counter repeats the last one sent (cc_video_ holds the next one)
+		p[3] = (uint8_t)(0x20 | ((cc_video_ + 15) & 0x0F));
 		p[4] = 183;
 		p[5] = 0x10;
 		write_pcr(p + 6);

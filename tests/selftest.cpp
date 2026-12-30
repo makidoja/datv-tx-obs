@@ -196,9 +196,10 @@ static void test_mux()
 			aud++;
 		if (pid == m.video_pid && (p[3] & 0x10))
 			vid++;
-		if (pid != 0x1FFF && (p[3] & 0x10)) {   // continuity counter on payload packets
+		if (pid != 0x1FFF) {   // continuity counter: +1 with a payload, the same without (ISO 13818-1 2.4.3.3)
 			int c = p[3] & 0x0F;
-			if (cc.count(pid) && c != ((cc[pid] + 1) & 15))
+			bool payload = p[3] & 0x10;
+			if (cc.count(pid) && c != (payload ? ((cc[pid] + 1) & 15) : cc[pid]))
 				cc_bad++;
 			cc[pid] = c;
 		}
