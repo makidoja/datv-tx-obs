@@ -219,6 +219,7 @@ jobs:
           cp helper/build/datvtx_mod.exe data/modulator/
           ./data/modulator/datvtx_mod.exe --bitrate --const qpsk --fec 2/3 --sr 333000
           # HackRF and libiio DLLs with every DLL they import from /ucrt64/bin
+          set +e
           bundle() {
             local f="$1" name dep
             name=$(basename "$f")
@@ -230,7 +231,9 @@ jobs:
           }
           for f in /ucrt64/bin/libhackrf*.dll /ucrt64/bin/libiio*.dll; do [ -f "$f" ] && bundle "$f"; done
           [ -f data/modulator/libhackrf.dll ] || { echo "libhackrf.dll was not bundled"; exit 1; }
+          ls data/modulator/libiio*.dll || { echo "libiio was not bundled"; exit 1; }
           ls data/modulator
+          exit 0
 
       - name: LimeSuite (LimeSDR library) 📻
         shell: pwsh
