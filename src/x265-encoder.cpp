@@ -7,6 +7,7 @@
 
 #include <x265.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -76,10 +77,10 @@ static void *x_create(obs_data_t *s, obs_encoder_t *encoder)
 	snprintf(b, sizeof(b), "%u/%u", voi->fps_num, voi->fps_den);
 	set(x, "fps", b);
 	set(x, "input-csp", "i420");
-	// constant bitrate for the channel: VBV of one second at the video budget
+	// constant bitrate for the channel
 	set(x, "bitrate", std::to_string(kbps));
 	set(x, "vbv-maxrate", std::to_string(kbps));
-	set(x, "vbv-bufsize", std::to_string(kbps));
+	set(x, "vbv-bufsize", std::to_string(std::max(10, kbps / 2)));   // half a second: bursts stay well inside the mux delay
 	int gop = keyint_s * (int)voi->fps_num / (int)(voi->fps_den ? voi->fps_den : 1);
 	set(x, "keyint", std::to_string(gop > 0 ? gop : 125));
 	set(x, "min-keyint", std::to_string(gop > 0 ? gop : 125));

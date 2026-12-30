@@ -171,12 +171,39 @@ bool is_narrow(const Config &c)
 	return c.sr_ks <= 35;
 }
 
-double video_budget_k(const Config &c, double ts_k)
+TableTiming table_timing(const Config &c, double ts_k)
 {
-	// TS headers (4/188), PES and ADTS headers, and the tables: about 4 %. The encoder's own rate wanders a little:
-	// keep 8 % in hand. Sound: its bitrate plus ADTS and PES headers.
-	double audio = c.audio_kbps * 1.06;
-	double v = ts_k * 0.88 - audio - 2.0;
+	if (is_narrow(c))
+		return {100, 2000, 5000, 10000};   // DG7NDV's narrow-band settings
+	// PAT+PMT are 2 packets each time: every 100 ms costs 30 kbit/s, too much for a slow channel
+	int pat = ts_k < 300 ? 500 : ts_k < 1000 ? 250 : 100;
+	int sdt = ts_k < 300 ? 2000 : 1000;
+	return {20, pat, sdt, 1000};
+}
+
+double channel_overhead_k(const Config &c, double ts_k, double fps)
+{
+	const double pkt = 188 * 8 / 1000.0;   // kbit per packet
+	const double hdr = 188.0 / 184.0;      // TS header on every payload byte
+	TableTiming t = table_timing(c, ts_k);
+	double tables = 2 * pkt * 1000.0 / t.pat_ms + pkt * 1000.0 / t.sdt_ms + 4 * pkt * 1000.0 / t.guide_ms;
+	// PCR: 8 bytes in a video packet, or a whole packet when no video is waiting (allow a quarter of them)
+	double pcrs = 1000.0 / t.pcr_ms;
+	double pcr = pcrs * (0.75 * 8 * 8 / 1000.0 + 0.25 * pkt);
+	// sound: AAC + ADTS (7 bytes per 1024 samples at 48 kHz), PES of about 920 bytes or 200 ms each:
+	// 14 header bytes and half a packet of stuffing per PES
+	double adts = 47.0 * 7 * 8 / 1000.0;
+	double audio_pes = std::max(5.0, c.audio_kbps * 1000.0 / 8 / 920);
+	double audio = (c.audio_kbps + adts) * hdr + audio_pes * (14 + 92) * 8 / 1000.0;
+	// video: per picture a PES header with PTS and DTS (19), an access unit delimiter (7) and half a packet of stuffing (92)
+	double per_pic = (fps > 0 ? fps : 30) * (19 + 7 + 92) * 8 / 1000.0 * hdr;
+	return tables + pcr + audio + per_pic;
+}
+
+double video_budget_k(const Config &c, double ts_k, double fps)
+{
+	double left = ts_k - channel_overhead_k(c, ts_k, fps);
+	double v = left / (188.0 / 184.0) * 0.95;
 	return std::max(10.0, std::floor(v));
 }
 

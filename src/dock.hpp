@@ -70,6 +70,7 @@ private:
 	double dbb_ = std::numeric_limits<double>::quiet_NaN();
 	qint64 level_next_ms_ = 0, over_since_ms_ = 0, last_backoff_ms_ = 0;
 	bool level_said_ = false;
+	unsigned long long drop_events_seen_ = 0;
 	QTimer *timer_;
 	bool loading_ = false;
 };

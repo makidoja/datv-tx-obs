@@ -141,7 +141,11 @@ void Engine::start(const Config &c)
 		return;
 	set_state(State::Starting);
 	ts_k_ = ts_bitrate_k(c);
-	video_k_ = video_budget_k(c, ts_k_);
+	{
+		struct obs_video_info ovi;
+		double fps = obs_get_video_info(&ovi) && ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den / std::max(1, c.fps_divisor) : 30;
+		video_k_ = video_budget_k(c, ts_k_, fps);
+	}
 	std::thread([this, c] {
 		auto radio = Radio::create(c.radio);
 		radio->log = [this](const std::string &s) { log(s); };
@@ -233,11 +237,12 @@ void Engine::start_obs(const Config &c)
 	m.audio_rate = (int)audio_output_get_sample_rate(audio);
 	m.audio_channels = (int)audio_output_get_channels(audio);
 	bool narrow = is_narrow(c);
-	m.pcr_ms = narrow ? 100 : 20;
-	m.guide_ms = narrow ? 10000 : 1000;
+	TableTiming tt = table_timing(c, ts_k_);
+	m.pcr_ms = tt.pcr_ms;
+	m.guide_ms = tt.guide_ms;
+	m.pat_ms = tt.pat_ms;
+	m.sdt_ms = tt.sdt_ms;
 	pcr_ms_ = m.pcr_ms;
-	m.pat_ms = narrow ? 2000 : ts_k_ < 300 ? 500 : 100;
-	m.sdt_ms = narrow ? 5000 : ts_k_ < 300 ? 2000 : 1000;
 	m.delay_ms = mux_delay_ms(c, ts_k_);
 	std::string err;
 	Radio *radio;

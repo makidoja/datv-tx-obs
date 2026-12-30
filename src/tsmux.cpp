@@ -179,6 +179,24 @@ bool av1_has_obu(const uint8_t *p, size_t len, int type)
 void TsMux::push_video(const uint8_t *data, size_t len, int64_t pts_us, int64_t dts_us, bool keyframe, const uint8_t *header,
 		       size_t header_len)
 {
+	{
+		// Too much waiting to be sent in time (the encoder is over the channel): drop pictures until the queue has
+		// drained and a keyframe comes, rather than send everything late (a receiver discards late pictures).
+		std::lock_guard<std::mutex> l(m_);
+		double q_ms = cfg_.bps > 0 ? queued_bytes_ * 8.0 * 1000.0 / cfg_.bps : 0;
+		double limit = cfg_.delay_ms * 0.9;
+		if (dropping_ || q_ms > limit) {
+			if (keyframe && q_ms <= limit * 0.5) {
+				dropping_ = false;
+			} else {
+				if (!dropping_)
+					n_drop_events_++;
+				dropping_ = true;
+				n_dropped_++;
+				return;
+			}
+		}
+	}
 	Pes pes;
 	pes.pid = cfg_.video_pid;
 	pes.dts90 = to90(dts_us);
@@ -411,7 +429,8 @@ void TsMux::start(const MuxConfig &cfg, Sink sink)
 		audio_q_.clear();
 		audio_acc_.clear();
 		queued_bytes_ = 0;
-		n_packets_ = n_nulls_ = n_pcrs_ = n_late_ = video_bytes_ = audio_bytes_ = n_guide_ = 0;
+		n_packets_ = n_nulls_ = n_pcrs_ = n_late_ = video_bytes_ = audio_bytes_ = n_guide_ = n_dropped_ = n_drop_events_ = 0;
+		dropping_ = false;
 	}
 	t0_ns_ = os_gettime_ns();
 	next_pat_ns_ = next_sdt_ns_ = next_pcr_ns_ = 0;
@@ -463,6 +482,8 @@ MuxStats TsMux::stats()
 	s.pcrs = n_pcrs_;
 	s.late = n_late_;
 	s.guide = n_guide_;
+	s.dropped = n_dropped_;
+	s.drop_events = n_drop_events_;
 	s.queue_ms = cfg_.bps > 0 ? queued_bytes_ * 8.0 * 1000.0 / cfg_.bps : 0;
 	s.seconds = t0_ns_ ? (os_gettime_ns() - t0_ns_) / 1e9 : 0;
 	if (s.seconds > 0.5) {

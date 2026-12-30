@@ -520,7 +520,13 @@ void Dock::from_form()
 void Dock::update_rates()
 {
 	double ts = ts_bitrate_k(cfg_);
-	double vid = video_budget_k(cfg_, ts);
+	double fps = 30;
+	{
+		struct obs_video_info ovi;
+		if (obs_get_video_info(&ovi) && ovi.fps_den)
+			fps = (double)ovi.fps_num / ovi.fps_den / std::max(1, cfg_.fps_divisor);
+	}
+	double vid = video_budget_k(cfg_, ts, fps);
 	spectrum_->set_transmit(cfg_.freq_mhz, cfg_.sr_ks, Engine::get().ptt());
 	rates_->setText(QString("Channel %1 kbit/s, video %2 kbit/s, sound %3 kbit/s")
 				.arg(ts, 0, 'f', 1)
@@ -593,6 +599,13 @@ void Dock::on_tick()
 		return;
 	auto s = e.stats();
 	double pad = s.packets ? 100.0 * s.nulls / s.packets : 0;
+	if (s.drop_events > drop_events_seen_) {
+		drop_events_seen_ = s.drop_events;
+		add_log("Channel overfull: pictures dropped until the next keyframe, so the stream doesn't run late. "
+			"Try a smaller picture, a lower frame rate or less sound.");
+	}
+	if (s.drop_events < drop_events_seen_)
+		drop_events_seen_ = s.drop_events;   // a new START
 	status_->setText(QString("%1  |  video %2 + sound %3 kbit/s of %4  |  padding %5 %  |  buffer %6 ms%7")
 				 .arg(e.ptt() ? "ON AIR" : "Muted")
 				 .arg((int)s.video_kbps)
@@ -600,7 +613,8 @@ void Dock::on_tick()
 				 .arg(e.ts_k(), 0, 'f', 0)
 				 .arg(pad, 0, 'f', 0)
 				 .arg((int)s.queue_ms)
-				 .arg(s.late ? QString("  |  late %1").arg(s.late) : QString()));
+				 .arg(s.late ? QString("  |  late %1").arg(s.late) : QString())
+				 + (s.dropped ? QString("  |  dropped %1 pictures (channel overfull)").arg(s.dropped) : QString()));
 	double pcr_avg = s.pcrs > 1 && s.seconds > 0 ? s.seconds * 1000.0 / s.pcrs : e.pcr_ms();
 	QString over;
 	if (e.ptt() && qo100::level_state(dbb_) == qo100::LevelState::Over)

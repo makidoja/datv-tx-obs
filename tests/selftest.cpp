@@ -121,7 +121,7 @@ static void test_rates()
 	double ts = ts_bitrate_k(c);
 	CHECK(ts > 400 && ts < 460, "QPSK 333 2/3 = %.3f kbit/s", ts);
 	CHECK(std::fabs(ts * 1000 - std::floor(ts * 1000)) < 1e-6, "floored to the bit/s: %.4f", ts);
-	double v = video_budget_k(c, ts);
+	double v = video_budget_k(c, ts, 30);
 	CHECK(v > 300 && v < ts, "video budget %.0f of %.1f", v, ts);
 	c.dvbs2 = false;
 	c.fec = "1/2";
@@ -484,6 +484,89 @@ static void test_guidevars()
 	CHECK(r == "M0CKE 10497.750 MHz 333KS QPSK 2/3 H.265 -1.0 dBb 01:02 13:02 UTC %NOPE% 100%", "expand: %s", r.c_str());
 }
 
+static void test_full_channel()
+{
+	// An encoder exactly at the video budget, 30 fps, with sound and the guide, for 30 s:
+	// everything has to fit, so the queue stays small and nothing is late or dropped.
+	struct Case {
+		int sr;
+		const char *fec;
+		int audio;
+	};
+	for (Case k : {Case{333, "2/3", 24}, Case{125, "2/3", 24}, Case{250, "1/2", 32}, Case{1500, "3/4", 64}}) {
+		Config c;
+		c.sr_ks = k.sr;
+		c.fec = k.fec;
+		c.audio_kbps = k.audio;
+		double ts = ts_bitrate_k(c);
+		double fps = 30;
+		double vk = video_budget_k(c, ts, fps);
+		TableTiming tt = table_timing(c, ts);
+		MuxConfig m;
+		m.bps = ts * 1000;
+		m.pcr_ms = tt.pcr_ms;
+		m.pat_ms = tt.pat_ms;
+		m.sdt_ms = tt.sdt_ms;
+		m.guide_ms = tt.guide_ms;
+		m.delay_ms = mux_delay_ms(c, ts);
+		TsMux mux;
+		mux.utc_clock = [] { return (time_t)1798545600; };
+		mux.configure_for_test(m);
+		mux.set_guide("M0CKE", "Testing the channel budget");
+		uint64_t t0 = 2000000000ull;
+		double pkt_ns = 188 * 8 * 1e9 / m.bps;
+		uint64_t built = 0;
+		std::vector<uint8_t> ts_out;
+		double max_q = 0;
+		int64_t us0 = (int64_t)(t0 / 1000);
+		double frame_bytes = vk * 1000 / 8 / fps, audio_frame = k.audio * 1000 / 8.0 * 1024 / 48000;
+		int next_audio = 0;
+		for (int f = 0; f < 30 * 30; f++) {
+			int64_t t_us = us0 + (int64_t)(f * 1e6 / fps);
+			// keyframes 3x the size every 5 s, the others smaller so the average is the budget
+			bool key = f % 150 == 0;
+			double size = key ? frame_bytes * 3 : frame_bytes * (150 - 3) / 149.0;
+			std::vector<uint8_t> pic((size_t)size, 0x11);
+			mux.push_video(pic.data(), pic.size(), t_us, t_us, key, nullptr, 0);
+			while (next_audio * 1024.0 / 48000 * 1e6 <= f * 1e6 / fps) {
+				std::vector<uint8_t> a((size_t)audio_frame, 0x22);
+				mux.push_audio(a.data(), a.size(), us0 + (int64_t)(next_audio * 1024.0 / 48000 * 1e6));
+				next_audio++;
+			}
+			uint64_t until = (uint64_t)((f + 1) * 1e9 / fps / pkt_ns);
+			if (until > built) {
+				ts_out.clear();
+				mux.build_for_test(t0 + (uint64_t)(built * pkt_ns), (int)(until - built), ts_out);
+				built = until;
+			}
+			max_q = std::max(max_q, mux.stats().queue_ms);
+		}
+		auto st = mux.stats();
+		CHECK(st.dropped == 0 && max_q < m.delay_ms * 0.9, "%d KS %s: budget %.0f of %.1f kbit/s, queue max %.0f ms (delay %d), dropped %llu",
+		      k.sr, k.fec, vk, ts, max_q, m.delay_ms, (unsigned long long)st.dropped);
+		printf("budget: %d KS %s -> video %.0f of %.1f kbit/s, queue max %.0f ms of %d, padding %.1f %%\n", k.sr, k.fec, vk, ts,
+		       max_q, m.delay_ms, 100.0 * st.nulls / std::max<uint64_t>(1, st.packets));
+	}
+	// overfull: the queue passes the delay, pictures are dropped until it has drained and a keyframe comes
+	MuxConfig m;
+	m.bps = 300000;
+	m.delay_ms = 1000;
+	TsMux mux;
+	mux.configure_for_test(m);
+	std::vector<uint8_t> big(20000, 0x33);
+	for (int i = 0; i < 4; i++)
+		mux.push_video(big.data(), big.size(), 1000000 + i * 40000, 1000000 + i * 40000, i == 0, nullptr, 0);
+	CHECK(mux.stats().dropped >= 1, "overfull: dropped %llu", (unsigned long long)mux.stats().dropped);
+	mux.push_video(big.data(), 100, 1200000, 1200000, false, nullptr, 0);
+	uint64_t d1 = mux.stats().dropped;
+	std::vector<uint8_t> out;
+	mux.build_for_test(1000000000ull, 1000, out);   // drain
+	mux.push_video(big.data(), 100, 1300000, 1300000, false, nullptr, 0);
+	CHECK(mux.stats().dropped == d1 + 1, "still dropping until a keyframe");
+	mux.push_video(big.data(), 100, 1340000, 1340000, true, nullptr, 0);
+	CHECK(mux.stats().dropped == d1 + 1, "keyframe after draining: sending again");
+}
+
 static void test_mqtt()
 {
 	auto c = Mqtt::connect_packet("datvtx-obs", 30);
@@ -553,6 +636,7 @@ int main()
 	test_rates();
 	test_config_roundtrip();
 	test_mux();
+	test_full_channel();
 	test_av1();
 	test_guide();
 	test_qo100();

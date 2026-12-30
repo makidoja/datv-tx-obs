@@ -44,6 +44,7 @@ struct MuxConfig {
 struct MuxStats {
 	uint64_t packets = 0, nulls = 0, pcrs = 0;
 	uint64_t guide = 0;                // guide (EIT/TDT) packets sent
+	uint64_t dropped = 0, drop_events = 0;   // pictures dropped because the channel was overfull
 	uint64_t late = 0;                 // PES that started after their decode time (too much data for the channel)
 	double queue_ms = 0;               // data waiting, in ms of channel time
 	double video_kbps = 0, audio_kbps = 0;
@@ -109,6 +110,8 @@ private:
 	std::mutex m_;
 	std::deque<Pes> video_q_, audio_q_;
 	size_t queued_bytes_ = 0;
+	bool dropping_ = false;
+	uint64_t n_dropped_ = 0, n_drop_events_ = 0;
 
 	// sound waiting to fill a PES (several AAC frames per PES: one frame each would waste most of a packet)
 	std::vector<uint8_t> audio_acc_;

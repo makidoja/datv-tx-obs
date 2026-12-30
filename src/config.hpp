@@ -65,7 +65,16 @@ struct Config {
 double ts_bitrate_k(const Config &c);
 /// Video bitrate to ask of the encoder, kbit/s: what is left after the sound and the stream's own overhead, with room
 /// to spare (this muxer sends tables and PCR in padding, so the overhead is small).
-double video_budget_k(const Config &c, double ts_k);
+/// How often the muxer sends its tables and PCR, for a configuration and channel rate (ms).
+struct TableTiming {
+	int pcr_ms, pat_ms, sdt_ms, guide_ms;
+};
+TableTiming table_timing(const Config &c, double ts_k);
+/// Everything in the channel that isn't video, at a frame rate (kbit/s): tables, PCR, guide, sound with its
+/// headers, and the per-picture PES/AUD headers and part-filled last packet.
+double channel_overhead_k(const Config &c, double ts_k, double fps);
+/// The video encoder's bitrate: what's left of the channel after the overhead, less 5 % for the encoder's wander.
+double video_budget_k(const Config &c, double ts_k, double fps = 30);
 /// Mux delay: how long ahead of the decoder the stream runs (room to send a full picture), ms.
 int mux_delay_ms(const Config &c, double ts_k);
 /// 35 KS and below: a narrow signal (DG7NDV's settings: PCR every 100 ms, tables less often).
