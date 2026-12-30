@@ -43,6 +43,15 @@ By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what 
   - The guide packets take the place of null packets, so the channel rate doesn't change.
 - **PCR readout:** how often the PCR is actually sent. The PCR is exact, because it comes from the channel clock.
 
+## Remote control
+
+For repeaters and scripts, the plugin adds obs-websocket vendor requests, vendor name `datv-tx`, for `CallVendorRequest`:
+
+- `GetStatus`, `Start`, `Stop`, `SetPtt`, `SetLevel`
+- `GetSettings`, `SetSettings`, `GetEncoders`
+
+It also sends the `TxStateChanged` and `Log` events. The help has the details, and [examples/datvtx_remote.py](examples/datvtx_remote.py) is a Python example using `obsws-python`.
+
 ## Coming next
 
 - ESP32-C3 and Tezuka direct, Tasmota PA switching, web control, and memories.

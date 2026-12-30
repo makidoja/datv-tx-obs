@@ -4,6 +4,8 @@
 
 #include "config.hpp"
 
+#include <obs.h>
+
 #include <QWidget>
 
 #include <limits>
@@ -32,6 +34,17 @@ public:
 	explicit Dock(QWidget *parent = nullptr);
 	~Dock() override;
 	void save_settings();
+
+	// remote control (obs-websocket vendor requests): run on the UI thread; out gets the response
+	void remote_status(obs_data_t *out);
+	void remote_get_settings(obs_data_t *out);
+	void remote_set_settings(obs_data_t *in, obs_data_t *out);
+	void remote_start(obs_data_t *in, obs_data_t *out);
+	void remote_stop(obs_data_t *out);
+	void remote_ptt(obs_data_t *in, obs_data_t *out);
+	void remote_level(obs_data_t *in, obs_data_t *out);
+	void remote_encoders(obs_data_t *out);
+	static Dock *instance();
 
 private slots:
 	void on_start();

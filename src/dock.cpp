@@ -5,8 +5,10 @@
 #include "guidevars.hpp"
 #include "qo100.hpp"
 #include "spectrum.hpp"
+#include "remote.hpp"
 
 #include <obs-module.h>
+#include <plugin-support.h>
 #include <util/platform.h>
 
 #include <QCheckBox>
@@ -531,6 +533,7 @@ void Dock::to_form()
 	fps_->setCurrentIndex(pi >= 0 ? pi : 0);
 	keyint_->setValue(cfg_.keyint_s);
 	audio_->setValue(cfg_.audio_kbps);
+	lips_->setValue(cfg_.lip_sync_ms);
 	call_->setText(QString::fromStdString(cfg_.callsign));
 	provider_->setText(QString::fromStdString(cfg_.provider));
 	guide_title_->setText(QString::fromStdString(cfg_.guide_title));
@@ -572,6 +575,7 @@ void Dock::from_form()
 	cfg_.fps_divisor = fps_->currentData().toInt();
 	cfg_.keyint_s = keyint_->value();
 	cfg_.audio_kbps = audio_->value();
+	cfg_.lip_sync_ms = lips_->value();
 	cfg_.callsign = call_->text().trimmed().toUpper().toStdString();
 	cfg_.provider = provider_->text().trimmed().toStdString();
 }
@@ -595,6 +599,7 @@ void Dock::update_rates()
 
 void Dock::add_log(const QString &s)
 {
+	remote_log(s.toStdString());
 	log_->appendPlainText(QDateTime::currentDateTime().toString("HH:mm:ss  ") + s);
 }
 
@@ -647,6 +652,7 @@ void Dock::refresh_state()
 		pcr_->clear();
 	}
 	spectrum_->set_transmit(cfg_.freq_mhz, cfg_.sr_ks, e.ptt());
+	remote_state_changed();
 }
 
 void Dock::on_tick()
@@ -819,6 +825,264 @@ void Dock::on_channel(double down, int sr)
 	add_log(what + ".");
 	update_rates();
 	save_settings();
+}
+
+} // namespace datvtx
+
+// ------------------------------------------------------------------ remote control (obs-websocket CallVendorRequest)
+
+namespace datvtx {
+
+Dock *Dock::instance()
+{
+	return g_dock.data();
+}
+
+static const char *state_name(Engine::State s)
+{
+	switch (s) {
+	case Engine::State::Starting:
+		return "starting";
+	case Engine::State::Running:
+		return "running";
+	case Engine::State::Stopping:
+		return "stopping";
+	default:
+		return "stopped";
+	}
+}
+
+static const char *radio_name(RadioType r)
+{
+	switch (r) {
+	case RadioType::PlutoF5oeo:
+		return "pluto_f5oeo";
+	case RadioType::UdpOnly:
+		return "udp";
+	case RadioType::LimeSdr:
+		return "limesdr";
+	case RadioType::HackRf:
+		return "hackrf";
+	case RadioType::Muntjac:
+		return "muntjac";
+	case RadioType::PlutoStd:
+		return "pluto_standard";
+	}
+	return "?";
+}
+
+void Dock::remote_status(obs_data_t *out)
+{
+	auto &e = Engine::get();
+	auto st = e.state();
+	bool running = st == Engine::State::Running;
+	obs_data_set_string(out, "state", state_name(st));
+	obs_data_set_bool(out, "running", running);
+	obs_data_set_bool(out, "ptt", e.ptt());
+	obs_data_set_bool(out, "level", level_->isChecked());
+	obs_data_set_string(out, "radio", radio_name(cfg_.radio));
+	obs_data_set_double(out, "freq_mhz", cfg_.freq_mhz);
+	obs_data_set_int(out, "sr_ks", cfg_.sr_ks);
+	obs_data_set_double(out, "gain_db", cfg_.gain_db);
+	obs_data_set_string(out, "plugin_version", PLUGIN_VERSION);
+	if (!std::isnan(dbb_))
+		obs_data_set_double(out, "dbb", std::round(dbb_ * 10) / 10);
+	auto ls = qo100::level_state(dbb_);
+	obs_data_set_string(out, "level_state", std::isnan(dbb_) ? "unknown" : ls == qo100::LevelState::Over ? "over" : ls == qo100::LevelState::Warn ? "warn" : "ok");
+	if (running) {
+		auto s = e.stats();
+		obs_data_set_string(out, "encoder", e.encoder_name().c_str());
+		obs_data_set_string(out, "codec", e.codec_label().c_str());
+		obs_data_set_double(out, "ts_kbps", e.ts_k());
+		obs_data_set_double(out, "video_budget_kbps", e.video_k());
+		obs_data_set_double(out, "video_kbps", std::round(s.video_kbps));
+		obs_data_set_double(out, "audio_kbps", std::round(s.audio_kbps));
+		obs_data_set_double(out, "padding_pct", s.packets ? std::round(1000.0 * s.nulls / s.packets) / 10 : 0);
+		obs_data_set_double(out, "buffer_ms", std::round(s.queue_ms));
+		obs_data_set_int(out, "late", (long long)s.late);
+		obs_data_set_int(out, "dropped", (long long)s.dropped);
+		obs_data_set_int(out, "pcr_ms", e.pcr_ms());
+		obs_data_set_int(out, "guide_packets", (long long)s.guide);
+		time_t now = time(nullptr);
+		obs_data_set_int(out, "uptime_s", e.started() ? (long long)(now - e.started()) : 0);
+		obs_data_set_int(out, "onair_s", e.ptt_since() ? (long long)(now - e.ptt_since()) : 0);
+	}
+}
+
+void Dock::remote_get_settings(obs_data_t *out)
+{
+	from_form();
+	obs_data_t *d = obs_data_create();
+	cfg_.save(d);
+	obs_data_set_obj(out, "settings", d);
+	obs_data_release(d);
+	obs_data_array_t *live = obs_data_array_create();
+	for (const char *k : {"freq_mhz", "gain_db", "gain_limit_db", "lip_sync_ms", "guide_title", "guide_text", "level_targets",
+			      "auto_backoff", "spectrum"}) {
+		obs_data_t *i = obs_data_create();
+		obs_data_set_string(i, "key", k);
+		obs_data_array_push_back(live, i);
+		obs_data_release(i);
+	}
+	obs_data_set_array(out, "live_keys", live);
+	obs_data_array_release(live);
+	obs_data_set_string(out, "radios", "pluto_f5oeo=0, udp=1, limesdr=2, hackrf=3, muntjac=4, pluto_standard=5");
+}
+
+static void push_name(obs_data_array_t *a, const char *name)
+{
+	obs_data_t *i = obs_data_create();
+	obs_data_set_string(i, "key", name);
+	obs_data_array_push_back(a, i);
+	obs_data_release(i);
+}
+
+void Dock::remote_set_settings(obs_data_t *in, obs_data_t *out)
+{
+	obs_data_t *changes = obs_data_get_obj(in, "settings");
+	if (!changes) {
+		obs_data_set_bool(out, "ok", false);
+		obs_data_set_string(out, "error", "requestData.settings (an object of setting: value) is missing");
+		return;
+	}
+	auto &e = Engine::get();
+	bool stopped = e.state() == Engine::State::Stopped;
+	from_form();
+	Config before = cfg_;
+	obs_data_t *cur = obs_data_create();
+	cfg_.save(cur);
+	obs_data_array_t *applied = obs_data_array_create(), *restart = obs_data_array_create(), *bad = obs_data_array_create();
+	static const std::vector<std::string> live = {"freq_mhz", "gain_db", "gain_limit_db", "lip_sync_ms", "guide_title", "guide_text",
+						      "level_targets", "auto_backoff", "spectrum", "level_default_dbb"};
+	for (obs_data_item_t *it = obs_data_first(changes); it; obs_data_item_next(&it)) {
+		const char *k = obs_data_item_get_name(it);
+		obs_data_item_t *c = obs_data_item_byname(cur, k);
+		if (!c) {
+			push_name(bad, k);
+			continue;
+		}
+		auto ct = obs_data_item_gettype(c), nt = obs_data_item_gettype(it);
+		bool ok = true;
+		if (ct == OBS_DATA_NUMBER && nt == OBS_DATA_NUMBER) {
+			if (obs_data_item_numtype(c) == OBS_DATA_NUM_INT)
+				obs_data_set_int(cur, k, (long long)std::llround(obs_data_item_get_double(it)));
+			else
+				obs_data_set_double(cur, k, obs_data_item_get_double(it));
+		} else if (ct == OBS_DATA_STRING && nt == OBS_DATA_STRING) {
+			obs_data_set_string(cur, k, obs_data_item_get_string(it));
+		} else if (ct == OBS_DATA_BOOLEAN && nt == OBS_DATA_BOOLEAN) {
+			obs_data_set_bool(cur, k, obs_data_item_get_bool(it));
+		} else {
+			ok = false;
+		}
+		obs_data_item_release(&c);
+		if (!ok) {
+			push_name(bad, k);
+			continue;
+		}
+		bool is_live = std::find(live.begin(), live.end(), k) != live.end();
+		push_name(!stopped && !is_live ? restart : applied, k);
+	}
+	cfg_.load(cur);
+	obs_data_release(cur);
+	obs_data_release(changes);
+	to_form();   // also passes the lip sync to the engine
+	update_rates();
+	save_settings();
+	if (!stopped) {
+		// live changes while running
+		if (cfg_.freq_mhz != before.freq_mhz)
+			e.set_frequency(cfg_.freq_mhz);
+		if (cfg_.gain_db != before.gain_db || cfg_.gain_limit_db != before.gain_limit_db)
+			e.set_gain(std::min(cfg_.gain_db, cfg_.gain_limit_db));
+	}
+	push_guide();
+	refresh_state();
+	obs_data_set_bool(out, "ok", obs_data_array_count(bad) == 0);
+	obs_data_set_array(out, "applied", applied);
+	obs_data_set_array(out, "restart_needed", restart);
+	obs_data_set_array(out, "rejected", bad);
+	if (obs_data_array_count(bad))
+		obs_data_set_string(out, "error", "unknown settings or wrong types are in rejected");
+	obs_data_array_release(applied);
+	obs_data_array_release(restart);
+	obs_data_array_release(bad);
+	add_log("Remote: settings changed.");
+}
+
+void Dock::remote_start(obs_data_t *in, obs_data_t *out)
+{
+	auto &e = Engine::get();
+	if (e.state() != Engine::State::Stopped) {
+		obs_data_set_bool(out, "ok", false);
+		obs_data_set_string(out, "error", std::string("already ").append(state_name(e.state())).c_str());
+		return;
+	}
+	if (obs_data_has_user_value(in, "settings")) {
+		remote_set_settings(in, out);
+		if (!obs_data_get_bool(out, "ok"))
+			return;
+	}
+	add_log("Remote: START.");
+	on_start();
+	obs_data_set_bool(out, "ok", e.state() != Engine::State::Stopped);
+	obs_data_set_string(out, "state", state_name(e.state()));
+	if (e.state() == Engine::State::Stopped)
+		obs_data_set_string(out, "error", "START refused (see the dock's log; is the callsign set?)");
+}
+
+void Dock::remote_stop(obs_data_t *out)
+{
+	auto &e = Engine::get();
+	if (e.state() == Engine::State::Stopped) {
+		obs_data_set_bool(out, "ok", true);
+		obs_data_set_string(out, "state", "stopped");
+		return;
+	}
+	add_log("Remote: STOP.");
+	e.stop();
+	obs_data_set_bool(out, "ok", true);
+	obs_data_set_string(out, "state", state_name(e.state()));
+}
+
+void Dock::remote_ptt(obs_data_t *in, obs_data_t *out)
+{
+	auto &e = Engine::get();
+	bool on = obs_data_get_bool(in, "on");
+	if (e.state() != Engine::State::Running || !e.supports_ptt()) {
+		obs_data_set_bool(out, "ok", false);
+		obs_data_set_string(out, "error", e.state() != Engine::State::Running ? "not running (START first)" : "this radio has no PTT");
+		return;
+	}
+	if (e.ptt() != on) {
+		add_log(on ? "Remote: PTT ON." : "Remote: PTT OFF.");
+		e.set_ptt(on);
+	}
+	refresh_state();
+	obs_data_set_bool(out, "ok", e.ptt() == on);
+	obs_data_set_bool(out, "ptt", e.ptt());
+}
+
+void Dock::remote_level(obs_data_t *in, obs_data_t *out)
+{
+	level_->setChecked(obs_data_get_bool(in, "on"));
+	obs_data_set_bool(out, "ok", true);
+	obs_data_set_bool(out, "level", level_->isChecked());
+	obs_data_set_double(out, "target_dbb", level_target());
+}
+
+void Dock::remote_encoders(obs_data_t *out)
+{
+	obs_data_array_t *a = obs_data_array_create();
+	for (auto &enc : Engine::video_encoders()) {
+		obs_data_t *i = obs_data_create();
+		obs_data_set_string(i, "id", enc.first.c_str());
+		obs_data_set_string(i, "name", enc.second.c_str());
+		obs_data_array_push_back(a, i);
+		obs_data_release(i);
+	}
+	obs_data_set_array(out, "encoders", a);
+	obs_data_array_release(a);
 }
 
 } // namespace datvtx

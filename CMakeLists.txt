@@ -59,6 +59,7 @@ target_sources(
     src/qo100.cpp
     src/batc-feed.cpp
     src/process.cpp
+    src/remote.cpp
     src/spectrum.cpp
     src/spectrum.hpp
 )

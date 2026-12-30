@@ -4,6 +4,7 @@
 #include "engine.hpp"
 #include "net.hpp"
 #include "radio.hpp"
+#include "remote.hpp"
 #ifdef HAVE_X265
 #include "x265-encoder.hpp"
 #endif
@@ -59,6 +60,7 @@ void obs_module_post_load(void)
 	auto dock = new datvtx::Dock(main);
 	if (!obs_frontend_add_dock_by_id("datvtx_dock", "DATV-TX", dock))
 		delete dock;
+	datvtx::remote_register();   // obs-websocket vendor requests (only from post_load)
 }
 
 void obs_module_unload(void)

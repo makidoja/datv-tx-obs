@@ -53,6 +53,7 @@ struct Config {
 	int keyint_s = 5;
 	int audio_kbps = 32;
 	int mux_delay_ms = 0;              // 0 = automatic
+	int lip_sync_ms = 0;               // + delays the sound
 
 	// transport stream
 	// QO-100 and the guide

@@ -61,6 +61,7 @@ void Config::load(obs_data_t *d)
 	keyint_s = std::clamp(num(d, "keyint_s", def.keyint_s), 1, 20);
 	audio_kbps = std::clamp(num(d, "audio_kbps", def.audio_kbps), 16, 320);
 	mux_delay_ms = std::clamp(num(d, "mux_delay_ms", def.mux_delay_ms), 0, 20000);
+	lip_sync_ms = std::clamp(num(d, "lip_sync_ms", def.lip_sync_ms), -500, 500);
 	spectrum = flag(d, "spectrum", def.spectrum);
 	level_targets = str(d, "level_targets", def.level_targets);
 	level_default_dbb = dbl(d, "level_default_dbb", def.level_default_dbb);
@@ -107,6 +108,7 @@ void Config::save(obs_data_t *d) const
 	obs_data_set_int(d, "keyint_s", keyint_s);
 	obs_data_set_int(d, "audio_kbps", audio_kbps);
 	obs_data_set_int(d, "mux_delay_ms", mux_delay_ms);
+	obs_data_set_int(d, "lip_sync_ms", lip_sync_ms);
 	obs_data_set_bool(d, "spectrum", spectrum);
 	obs_data_set_string(d, "level_targets", level_targets.c_str());
 	obs_data_set_double(d, "level_default_dbb", level_default_dbb);

@@ -19,6 +19,8 @@
   h2 { margin:34px 0 10px; font-size:20px; border-bottom:1px solid #22344a; padding-bottom:6px; }
   h3 { margin:22px 0 6px; font-size:16px; color:#fff; }
   a { color:var(--accent); }
+  pre { background:#1c2c40; border-radius:6px; padding:10px 12px; overflow:auto; }
+  pre code { background:none; padding:0; }
   code, kbd { background:#1c2c40; border-radius:4px; padding:1px 5px; font:13px Consolas, monospace; }
   table { border-collapse:collapse; width:100%; margin:8px 0 12px; }
   th, td { text-align:left; padding:6px 10px; border-bottom:1px solid #22344a; vertical-align:top; }
@@ -45,6 +47,7 @@
   <a href="#level">LEVEL and power</a>
   <a href="#guide">Guide (EIT)</a>
   <a href="#status">Status lines</a>
+  <a href="#remote">Remote control</a>
   <a href="#tips">Settings that work</a>
   <a href="#trouble">Troubleshooting</a>
   <a href="#files">Files and folders</a>
@@ -163,6 +166,30 @@
 </ul>
 <p>A healthy stream shows a few percent of padding, a buffer below the mux delay (about 1200 ms at 333 KS), and no late or dropped pictures.</p>
 <p><b>Second line:</b> the measured PCR interval and the guide packet count. The PCR is exact, because it comes from the channel clock itself. On QO-100 this line also warns when you're over power.</p>
+
+<h2 id="remote">Remote control (obs-websocket)</h2>
+<p>A repeater controller or a script can drive the plugin through OBS's own WebSocket server. Turn it on at <b>Tools → WebSocket Server Settings</b>. The plugin adds vendor requests under the vendor name <code>datv-tx</code>, which any obs-websocket 5 client can call with <code>CallVendorRequest</code>.</p>
+<table>
+  <tr><th>requestType</th><th>requestData</th><th>What it does</th></tr>
+  <tr><td><code>GetStatus</code></td><td></td><td>Returns <code>state</code> (stopped, starting, running, stopping), <code>ptt</code>, <code>level</code>, <code>radio</code>, <code>freq_mhz</code>, <code>sr_ks</code>, <code>gain_db</code> and <code>dbb</code>. While running it also returns <code>ts_kbps</code>, <code>video_kbps</code>, <code>audio_kbps</code>, <code>padding_pct</code>, <code>buffer_ms</code>, <code>late</code>, <code>dropped</code>, <code>pcr_ms</code>, <code>uptime_s</code> and <code>onair_s</code>.</td></tr>
+  <tr><td><code>Start</code></td><td><code>{"settings": {...}}</code> (optional)</td><td>START, optionally after changing settings. It answers <code>starting</code> straight away. The <code>TxStateChanged</code> event, or <code>GetStatus</code>, says when it's <code>running</code>, or <code>stopped</code> again if it failed.</td></tr>
+  <tr><td><code>Stop</code></td><td></td><td>STOP. The radio is muted first.</td></tr>
+  <tr><td><code>SetPtt</code></td><td><code>{"on": true}</code></td><td>On air, or off with <code>false</code>.</td></tr>
+  <tr><td><code>SetLevel</code></td><td><code>{"on": true}</code></td><td>LEVEL on or off.</td></tr>
+  <tr><td><code>GetSettings</code></td><td></td><td>Returns every setting, by the names <code>SetSettings</code> takes, and <code>live_keys</code>, the ones that change on air.</td></tr>
+  <tr><td><code>SetSettings</code></td><td><code>{"settings": {"freq_mhz": 2408.75, "sr_ks": 333}}</code></td><td>Changes settings. The answer lists them in <code>applied</code>, <code>restart_needed</code> (these take effect at the next START) and <code>rejected</code> (unknown names or the wrong type).</td></tr>
+  <tr><td><code>GetEncoders</code></td><td></td><td>Returns the video encoder ids to use in <code>video_encoder</code>.</td></tr>
+</table>
+<p>The plugin also sends two vendor events: <code>TxStateChanged</code> <code>{"state", "ptt"}</code>, and <code>Log</code> <code>{"text"}</code> for each line of the dock's log.</p>
+<p>Settings that change on air: <code>freq_mhz</code>, <code>gain_db</code>, <code>gain_limit_db</code>, <code>lip_sync_ms</code>, <code>guide_title</code>, <code>guide_text</code>, <code>level_targets</code>, <code>auto_backoff</code> and <code>spectrum</code>. The radio numbers for <code>radio</code> are: 0 Pluto F5OEO, 1 UDP, 2 LimeSDR, 3 HackRF, 4 Muntjac, 5 standard Pluto.</p>
+<p>Python, with <code>pip install obsws-python</code>:</p>
+<pre><code>import obsws_python as obs
+cl = obs.ReqClient(host="localhost", port=4455, password="secret")
+cl.call_vendor_request("datv-tx", "SetSettings", {"settings": {"freq_mhz": 2408.75, "sr_ks": 333}})
+cl.call_vendor_request("datv-tx", "Start", {})
+cl.call_vendor_request("datv-tx", "SetPtt", {"on": True})
+print(cl.call_vendor_request("datv-tx", "GetStatus", {}).response_data)</code></pre>
+<p>A complete command-line example is <a href="https://github.com/makidoja/datv-tx-obs/blob/main/examples/datvtx_remote.py">examples/datvtx_remote.py</a>.</p>
 
 <h2 id="tips">Settings that work</h2>
 <table>
