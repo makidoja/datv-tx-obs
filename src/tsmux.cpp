@@ -70,7 +70,30 @@ void TsMux::init_tables()
 		(uint8_t)(0x80 | ((desc.size() >> 8) & 0x0F)), (uint8_t)desc.size()};   // running, not scrambled
 	sdt_.insert(sdt_.end(), desc.begin(), desc.end());
 	set_len(sdt_);
+	sdt_pf_ = sdt_;
+	sdt_pf_[13] |= 0x01;   // EIT_present_following_flag
 	put_crc(sdt_);
+	put_crc(sdt_pf_);
+
+	// the guide keeps its title and text across a restart
+	std::lock_guard<std::mutex> l(m_);
+	guide_ = std::make_unique<Guide>(cfg_.service_id, cfg_.ts_id, cfg_.network_id);
+	guide_->set(guide_title_, guide_text_);
+	guide_q_.clear();
+	next_guide_ns_ = 0;
+	guide_on_ = guide_->active();
+}
+
+void TsMux::set_guide(const std::string &title, const std::string &text)
+{
+	std::lock_guard<std::mutex> l(m_);
+	guide_title_ = title;
+	guide_text_ = text;
+	if (guide_ && guide_->set(title, text)) {
+		guide_q_.clear();      // the new text goes out next
+		next_guide_ns_ = 0;
+	}
+	guide_on_ = guide_ && guide_->active();
 }
 
 void TsMux::table_packet(uint8_t *p, int pid, const std::vector<uint8_t> &section, uint8_t &cc)
@@ -266,7 +289,7 @@ void TsMux::build_packet(uint64_t t_ns, uint8_t *p)
 	}
 	if (t_ns >= next_sdt_ns_) {
 		next_sdt_ns_ = t_ns + sdt_ns;
-		table_packet(p, 0x11, sdt_, cc_sdt_);
+		table_packet(p, 0x11, guide_on_ ? sdt_pf_ : sdt_, cc_sdt_);
 		return;
 	}
 
@@ -355,6 +378,18 @@ void TsMux::build_packet(uint64_t t_ns, uint8_t *p)
 		n_pcrs_++;
 		return;
 	}
+	// the guide goes in the place of null packets, so the rate stays the same
+	if (guide_on_ && guide_q_.empty() && t_ns >= next_guide_ns_ && guide_) {
+		next_guide_ns_ = t_ns + (uint64_t)cfg_.guide_ms * 1000000ull;
+		for (auto &g : guide_->packets(utc_clock()))
+			guide_q_.push_back(g);
+	}
+	if (!guide_q_.empty()) {
+		memcpy(p, guide_q_.front().data(), 188);
+		guide_q_.pop_front();
+		n_guide_++;
+		return;
+	}
 	// null packet
 	p[0] = 0x47;
 	p[1] = 0x1F;
@@ -376,7 +411,7 @@ void TsMux::start(const MuxConfig &cfg, Sink sink)
 		audio_q_.clear();
 		audio_acc_.clear();
 		queued_bytes_ = 0;
-		n_packets_ = n_nulls_ = n_pcrs_ = n_late_ = video_bytes_ = audio_bytes_ = 0;
+		n_packets_ = n_nulls_ = n_pcrs_ = n_late_ = video_bytes_ = audio_bytes_ = n_guide_ = 0;
 	}
 	t0_ns_ = os_gettime_ns();
 	next_pat_ns_ = next_sdt_ns_ = next_pcr_ns_ = 0;
@@ -427,6 +462,7 @@ MuxStats TsMux::stats()
 	s.nulls = n_nulls_;
 	s.pcrs = n_pcrs_;
 	s.late = n_late_;
+	s.guide = n_guide_;
 	s.queue_ms = cfg_.bps > 0 ? queued_bytes_ * 8.0 * 1000.0 / cfg_.bps : 0;
 	s.seconds = t0_ns_ ? (os_gettime_ns() - t0_ns_) / 1e9 : 0;
 	if (s.seconds > 0.5) {

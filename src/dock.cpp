@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dock.hpp"
 #include "engine.hpp"
+#include "guidevars.hpp"
+#include "qo100.hpp"
+#include "spectrum.hpp"
 
 #include <obs-module.h>
 #include <util/platform.h>
@@ -24,6 +27,8 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <ctime>
 
 #include <algorithm>
 #include <cmath>
@@ -98,8 +103,13 @@ void Dock::build()
 	start_->setMinimumHeight(34);
 	ptt_->setMinimumHeight(34);
 	ptt_->setCheckable(true);
-	top->addWidget(start_);
-	top->addWidget(ptt_);
+	level_ = new QPushButton("LEVEL");
+	level_->setCheckable(true);
+	level_->setMinimumHeight(34);
+	level_->setToolTip("While on air: bring the signal to the level target against the QO-100 beacon (needs the spectrum)");
+	top->addWidget(start_, 2);
+	top->addWidget(ptt_, 2);
+	top->addWidget(level_, 1);
 	outer->addLayout(top);
 
 	auto glay = new QHBoxLayout();
@@ -118,6 +128,16 @@ void Dock::build()
 	status_ = new QLabel("Stopped");
 	status_->setWordWrap(true);
 	outer->addWidget(status_);
+	pcr_ = new QLabel();
+	pcr_->setWordWrap(true);
+	pcr_->setStyleSheet("color:#8fa3b8");
+	outer->addWidget(pcr_);
+
+	// QO-100 spectrum: click a channel
+	spec_on_ = new QCheckBox("QO-100 spectrum (BATC) - click a channel");
+	outer->addWidget(spec_on_);
+	spectrum_ = new Spectrum();
+	outer->addWidget(spectrum_, 0);
 
 	auto scroll = new QScrollArea();
 	scroll->setWidgetResizable(true);
@@ -211,6 +231,39 @@ void Dock::build()
 	fe->addRow("Lip sync", lips_);
 	v->addWidget(gEnc);
 
+	// --- guide
+	auto gGd = new QGroupBox("Guide (EIT)");
+	auto fg = new QFormLayout(gGd);
+	guide_title_ = new QLineEdit();
+	guide_title_->setMaxLength(80);
+	guide_text_ = new QPlainTextEdit();
+	guide_text_->setMaximumHeight(70);
+	guide_text_->setPlaceholderText("e.g. %CALL% on %DOWN% MHz, %PROFILE%, %CODEC% - %TIME%");
+	fg->addRow("Title", guide_title_);
+	fg->addRow("Text", guide_text_);
+	{
+		QString vars;
+		for (auto &v : guide_variables(GuideContext{}, 0))
+			vars += QString("%%1% %2\n").arg(QString::fromStdString(v.first)).arg(QString::fromStdString(v.second.first));
+		auto help = new QLabel("Variables: %CALL% %TIME% %DOWN% %PROFILE% %DBB% ... (hover for all)");
+		help->setToolTip(vars.trimmed());
+		help->setStyleSheet("color:#8fa3b8");
+		help->setWordWrap(true);
+		fg->addRow("", help);
+	}
+	v->addWidget(gGd);
+
+	// --- QO-100
+	auto gQo = new QGroupBox("QO-100 level");
+	auto fq = new QFormLayout(gQo);
+	targets_ = new QLineEdit();
+	targets_->setToolTip("LEVEL's target in dB against the beacon, by symbol rate: KS=dBb; ... (the first entry at or above the symbol rate)");
+	backoff_ = new QCheckBox("Turn the power down while over the beacon");
+	backoff_->setToolTip("On air, -0.5 dBb or more for 5 s: 0.5 dB less every 5 s until it's back in the amber");
+	fq->addRow("Targets", targets_);
+	fq->addRow("", backoff_);
+	v->addWidget(gQo);
+
 	// --- station
 	auto gSt = new QGroupBox("Station");
 	auto ft = new QFormLayout(gSt);
@@ -233,6 +286,46 @@ void Dock::build()
 
 	// --- wiring
 	connect(start_, &QPushButton::clicked, this, &Dock::on_start);
+	connect(spectrum_, &Spectrum::channel_picked, this, &Dock::on_channel);
+	connect(spectrum_, &Spectrum::level_updated, this, &Dock::on_level);
+	connect(spec_on_, &QCheckBox::toggled, this, [this](bool on) {
+		spectrum_->setVisible(on);
+		spectrum_->set_feed(on);
+		if (!loading_) {
+			cfg_.spectrum = on;
+			save_settings();
+		}
+	});
+	connect(level_, &QPushButton::toggled, this, [this](bool on) {
+		level_next_ms_ = 0;
+		level_said_ = false;
+		if (on)
+			add_log(QString("LEVEL: bringing the signal to %1 dBb against the beacon (%2 KS).").arg(level_target(), 0, 'f', 1).arg(cfg_.sr_ks));
+		else
+			add_log("LEVEL: off.");
+	});
+	connect(guide_title_, &QLineEdit::editingFinished, this, [this] {
+		cfg_.guide_title = guide_title_->text().toStdString();
+		save_settings();
+		push_guide();
+	});
+	connect(guide_text_, &QPlainTextEdit::textChanged, this, [this] {
+		if (loading_)
+			return;
+		cfg_.guide_text = guide_text_->toPlainText().toStdString();
+		save_settings();
+		push_guide();
+	});
+	connect(targets_, &QLineEdit::editingFinished, this, [this] {
+		cfg_.level_targets = targets_->text().toStdString();
+		save_settings();
+	});
+	connect(backoff_, &QCheckBox::toggled, this, [this](bool on) {
+		if (loading_)
+			return;
+		cfg_.auto_backoff = on;
+		save_settings();
+	});
 	connect(ptt_, &QPushButton::clicked, this, &Dock::on_ptt);
 	auto changed = [this] {
 		if (loading_)
@@ -382,7 +475,14 @@ void Dock::to_form()
 	audio_->setValue(cfg_.audio_kbps);
 	call_->setText(QString::fromStdString(cfg_.callsign));
 	provider_->setText(QString::fromStdString(cfg_.provider));
+	guide_title_->setText(QString::fromStdString(cfg_.guide_title));
+	guide_text_->setPlainText(QString::fromStdString(cfg_.guide_text));
+	targets_->setText(QString::fromStdString(cfg_.level_targets));
+	backoff_->setChecked(cfg_.auto_backoff);
+	spec_on_->setChecked(cfg_.spectrum);
+	spectrum_->setVisible(cfg_.spectrum);
 	loading_ = false;
+	spectrum_->set_feed(cfg_.spectrum);
 }
 
 void Dock::from_form()
@@ -421,6 +521,7 @@ void Dock::update_rates()
 {
 	double ts = ts_bitrate_k(cfg_);
 	double vid = video_budget_k(cfg_, ts);
+	spectrum_->set_transmit(cfg_.freq_mhz, cfg_.sr_ks, Engine::get().ptt());
 	rates_->setText(QString("Channel %1 kbit/s, video %2 kbit/s, sound %3 kbit/s")
 				.arg(ts, 0, 'f', 1)
 				.arg((int)vid)
@@ -443,6 +544,7 @@ void Dock::on_start()
 			return;
 		}
 		e.set_lip_sync_ms(lips_->value());
+		push_guide();
 		e.start(cfg_);
 	} else {
 		e.stop();
@@ -475,13 +577,18 @@ void Dock::refresh_state()
 		w->setEnabled(stopped);
 	if (stopped)
 		constel_->setEnabled(standard_->currentIndex() == 0);
-	if (stopped)
+	if (stopped) {
 		status_->setText("Stopped");
+		pcr_->clear();
+	}
+	spectrum_->set_transmit(cfg_.freq_mhz, cfg_.sr_ks, e.ptt());
 }
 
 void Dock::on_tick()
 {
 	auto &e = Engine::get();
+	push_guide();   // %TIME% and the like change
+	level_tick();
 	if (e.state() != Engine::State::Running)
 		return;
 	auto s = e.stats();
@@ -494,6 +601,114 @@ void Dock::on_tick()
 				 .arg(pad, 0, 'f', 0)
 				 .arg((int)s.queue_ms)
 				 .arg(s.late ? QString("  |  late %1").arg(s.late) : QString()));
+	double pcr_avg = s.pcrs > 1 && s.seconds > 0 ? s.seconds * 1000.0 / s.pcrs : e.pcr_ms();
+	QString over;
+	if (e.ptt() && qo100::level_state(dbb_) == qo100::LevelState::Over)
+		over = QString("  |  OVER POWER %1%2 dBb - reduce power").arg(dbb_ >= 0 ? "+" : "").arg(dbb_, 0, 'f', 1);
+	pcr_->setText(QString("PCR every %1 ms (set %2 ms), exact from the channel clock  |  guide %3%4")
+			      .arg(pcr_avg, 0, 'f', 1)
+			      .arg(e.pcr_ms())
+			      .arg(s.guide ? QString("on, %1 packets").arg(s.guide) : QString("off"))
+			      .arg(over));
+	pcr_->setStyleSheet(over.isEmpty() ? "color:#8fa3b8" : "color:#ff5050;font-weight:bold");
+}
+
+void Dock::push_guide()
+{
+	auto &e = Engine::get();
+	GuideContext c;
+	c.cfg = cfg_;
+	c.codec = e.state() == Engine::State::Running ? e.codec_label()
+		  : QString::fromStdString(cfg_.video_encoder).contains("av1") ? "AV1"
+		  : encoder_->currentText().startsWith("H.265")                ? "H.265"
+									       : "H.264";
+	c.fps = e.fps();
+	c.gain_db = gain_->value();
+	c.dbb = dbb_;
+	c.started = e.started();
+	c.ptt_on = e.ptt_since();
+	time_t now = time(nullptr);
+	e.set_guide(expand_guide(cfg_.guide_title, c, now), expand_guide(cfg_.guide_text, c, now));
+}
+
+double Dock::level_target() const
+{
+	return qo100::level_target_for(cfg_.level_targets, cfg_.sr_ks, cfg_.level_default_dbb);
+}
+
+void Dock::on_level(double dbb)
+{
+	dbb_ = dbb;
+}
+
+void Dock::level_tick()
+{
+	auto &e = Engine::get();
+	bool on_air = e.state() == Engine::State::Running && e.ptt();
+	qint64 now = QDateTime::currentMSecsSinceEpoch();
+	// automatic power back-off while over the beacon
+	if (on_air && cfg_.auto_backoff && qo100::level_state(dbb_) == qo100::LevelState::Over) {
+		if (!over_since_ms_)
+			over_since_ms_ = now;
+		if (now - over_since_ms_ >= 5000 && now - last_backoff_ms_ >= 5000) {
+			last_backoff_ms_ = now;
+			double before = gain_->value();
+			gain_->setValue(before - 0.5);
+			if (gain_->value() < before - 0.01)
+				add_log(QString("Power back-off: %1 dB (signal %2%3 dBb).").arg(gain_->value(), 0, 'f', 2).arg(dbb_ >= 0 ? "+" : "").arg(dbb_, 0, 'f', 1));
+		}
+	} else {
+		over_since_ms_ = 0;
+	}
+	// LEVEL: a step every 4 s (the BATC spectrum needs a moment to show the change)
+	if (!level_->isChecked() || !on_air || std::isnan(dbb_) || now < level_next_ms_)
+		return;
+	level_next_ms_ = now + 4000;
+	double target = level_target();
+	double step = qo100::level_step_db(dbb_, target);
+	if (step == 0) {
+		if (!level_said_)
+			add_log(QString("LEVEL: %1 dBb at %2 dB - holding.").arg(dbb_, 0, 'f', 1).arg(gain_->value(), 0, 'f', 2));
+		level_said_ = true;
+		return;
+	}
+	double before = gain_->value();
+	gain_->setValue(before + step);
+	if (std::fabs(gain_->value() - before) < 0.01) {
+		if (step > 0 && !level_said_)
+			add_log(QString("LEVEL: power limit reached (%1 dB, %2 dBb).").arg(gain_->value(), 0, 'f', 2).arg(dbb_, 0, 'f', 1));
+		level_said_ = true;
+		return;
+	}
+	level_said_ = false;
+}
+
+void Dock::on_channel(double down, int sr)
+{
+	double up = down - qo100::kUplinkOffsetMHz;
+	auto &e = Engine::get();
+	bool stopped = e.state() == Engine::State::Stopped;
+	freq_->setValue(up);
+	cfg_.freq_mhz = freq_->value();
+	if (!stopped)
+		e.set_frequency(cfg_.freq_mhz);
+	QString what = QString("Channel %1 MHz down, %2 MHz up").arg(down, 0, 'f', 2).arg(up, 0, 'f', 2);
+	if (sr > 0 && sr != cfg_.sr_ks) {
+		if (stopped) {
+			int si = sr_->findData(sr);
+			if (si >= 0)
+				sr_->setCurrentIndex(si);
+			else
+				sr_->setEditText(QString("%1 KS").arg(sr));
+			from_form();
+			what += QString(", %1 KS").arg(sr);
+		} else {
+			what += QString(" (%1 KS: STOP and START to change the symbol rate)").arg(sr);
+		}
+	}
+	add_log(what + ".");
+	update_rates();
+	save_settings();
 }
 
 } // namespace datvtx

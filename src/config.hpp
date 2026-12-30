@@ -45,6 +45,14 @@ struct Config {
 	int mux_delay_ms = 0;              // 0 = automatic
 
 	// transport stream
+	// QO-100 and the guide
+	bool spectrum = true;              // BATC wideband spectrum in the dock
+	std::string level_targets = "66=+1.0; 125=+0.5; 250=0; 333=0; 500=-0.8";   // LEVEL: dBb by symbol rate
+	double level_default_dbb = -1.0;   // above the highest entry
+	bool auto_backoff = false;         // turn the power down while over the beacon
+	std::string guide_title = "%CALL%";
+	std::string guide_text;
+
 	int video_pid = 256, audio_pid = 257, pmt_pid = 4095, service_id = 1, ts_id = 4095, network_id = 1;
 
 	void load(obs_data_t *d);

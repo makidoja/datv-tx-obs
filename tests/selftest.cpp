@@ -2,6 +2,9 @@
 // Builds with g++ alone (libobs functions are stubbed below). Run by CI on Linux.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config.hpp"
+#include "eit.hpp"
+#include "guidevars.hpp"
+#include "qo100.hpp"
 #include "mqtt.hpp"
 #include "radio.hpp"
 #include "tsmux.hpp"
@@ -347,6 +350,140 @@ static void test_av1()
 	}
 }
 
+static std::vector<std::vector<uint8_t>> sections_on(const std::vector<uint8_t> &ts, int pid)
+{
+	std::vector<std::vector<uint8_t>> out;
+	std::vector<uint8_t> cur;
+	for (size_t i = 0; i + 188 <= ts.size(); i += 188) {
+		const uint8_t *p = &ts[i];
+		if (pid_of(p) != pid)
+			continue;
+		if (p[1] & 0x40) {
+			if (!cur.empty())
+				out.push_back(cur);
+			cur.assign(p + 5 + p[4], p + 188);
+		} else if (!cur.empty()) {
+			cur.insert(cur.end(), p + 4, p + 188);
+		}
+	}
+	if (!cur.empty())
+		out.push_back(cur);
+	std::vector<std::vector<uint8_t>> whole;
+	for (auto &c : out) {   // trim to the section length; a section cut off at the end is dropped
+		size_t len = ((c[1] & 0x0F) << 8 | c[2]) + 3;
+		if (c.size() >= len) {
+			c.resize(len);
+			whole.push_back(c);
+		}
+	}
+	return whole;
+}
+
+static void test_guide()
+{
+	// helpers
+	CHECK(Guide::clean("  a\r\nb\tc  ", 80) == "a\nb c", "clean");
+	auto t = Guide::dvb_text("Grüße", 240);
+	CHECK(t[0] == 0x15 && t.size() == 1 + strlen("Grüße"), "UTF-8 marked 0x15");
+	CHECK(Guide::fit("aé", 2) == 1, "never half a character");
+	auto dt = Guide::dvb_time(1798545600);   // 2026-12-29 12:00:00 UTC
+	CHECK(((dt[0] << 8) | dt[1]) == 61403 && dt[2] == 0x12 && dt[3] == 0 && dt[4] == 0, "MJD %d", (dt[0] << 8) | dt[1]);
+
+	for (int longtext = 0; longtext < 2; longtext++) {
+		MuxConfig m;
+		m.bps = 440000;
+		TsMux mux;
+		mux.utc_clock = [] { return (time_t)1798545600 + 7 * 60; };
+		mux.configure_for_test(m);
+		std::string text = longtext ? std::string("Merry Christmas from M0CKE - ") + std::string(700, 'x') + " Grüße" : "Testing from OBS";
+		mux.set_guide("M0CKE Xmas special", text);
+		std::vector<uint8_t> ts;
+		mux.build_for_test(1000000000ull, 300, ts);   // about 1 s
+		auto eit = sections_on(ts, 0x12);
+		auto tdt = sections_on(ts, 0x14);
+		CHECK(eit.size() >= 2, "EIT sections %zu", eit.size());
+		bool crc_ok = true;
+		for (auto &e : eit)
+			crc_ok = crc_ok && TsMux::crc32(e.data(), e.size()) == 0;
+		CHECK(crc_ok, "EIT CRCs");
+		CHECK(!tdt.empty() && tdt[0][0] == 0x70 && tdt[0][5] == 0x12 && tdt[0][6] == 0x07, "TDT 12:07");
+		if (!eit.empty()) {
+			auto &e = eit[0];
+			CHECK(e[0] == 0x4E && e[6] == 0, "EIT present section");
+			// event start = the 15-minute block (12:00), the title in the short event descriptor
+			CHECK(e[18] == 0x12 && e[19] == 0x00, "event starts 12:00");
+			std::string all(e.begin(), e.end());
+			CHECK(all.find("M0CKE Xmas special") != std::string::npos, "title in the EIT");
+			if (longtext) {
+				CHECK(all.find("Gr\xc3\xbc\xc3\x9f" "e") != std::string::npos, "long text carried, UTF-8 end");
+				int ext = 0;
+				for (size_t k = 0; k + 1 < all.size(); k++)
+					if ((uint8_t)all[k] == 0x4E && k > 26)
+						ext++;
+				CHECK(ext >= 3, "extended event descriptors %d", ext);
+			} else {
+				CHECK(all.find("Testing from OBS") != std::string::npos, "text in the short event");
+			}
+		}
+		auto sdt = sections_on(ts, 0x11);
+		CHECK(!sdt.empty() && (sdt[0][13] & 1) && TsMux::crc32(sdt[0].data(), sdt[0].size()) == 0, "SDT marked, CRC");
+		// the rate is unchanged: guide packets take null places
+		CHECK(ts.size() == 300 * 188, "same number of packets");
+	}
+	// no guide: no EIT, SDT not marked
+	MuxConfig m;
+	TsMux mux;
+	mux.configure_for_test(m);
+	std::vector<uint8_t> ts;
+	mux.build_for_test(1000000000ull, 300, ts);
+	auto sdt = sections_on(ts, 0x11);
+	CHECK(sections_on(ts, 0x12).empty() && !sdt.empty() && !(sdt[0][13] & 1), "no guide: nothing");
+}
+
+static void test_qo100()
+{
+	using namespace qo100;
+	std::string t = "66=+1.0; 125=+0.5; 250=0; 333=0; 500=-0.8";
+	CHECK(level_target_for(t, 33, -1) == 1.0 && level_target_for(t, 125, -1) == 0.5 && level_target_for(t, 333, -1) == 0 &&
+		      level_target_for(t, 500, -1) == -0.8 && level_target_for(t, 1000, -1) == -1,
+	      "level targets by symbol rate");
+	CHECK(level_step_db(-3.0, -1.0) == 1.0 && level_step_db(-1.1, -1.0) == 0 && level_step_db(0.4, -1.0) == -1.0 &&
+		      level_step_db(-1.5, -1.0) == 0.5,
+	      "LEVEL steps");
+	CHECK(level_state(-0.5) == LevelState::Over && level_state(-0.7) == LevelState::Warn && level_state(-1.0) == LevelState::Ok,
+	      "beacon level colours");
+	// a synthetic spectrum: noise 10000, beacon flat at 40000, a 333 KS signal 1 dB under the beacon at 10497.75
+	std::vector<uint16_t> d(1836, 10000);
+	auto bin = [&](double mhz) { return (int)std::lround((mhz - kStartMHz) / kSpanMHz * (d.size() - 1)); };
+	for (int i = bin(10490.75); i <= bin(10492.25); i++)
+		d[i] = 40000;
+	for (int i = bin(10497.75 - 0.2); i <= bin(10497.75 + 0.2); i++)
+		d[i] = (uint16_t)(40000 - kUnitsPerDb);
+	auto l = measure(d, 10497.75, 333);
+	CHECK(std::fabs(l.dbb + 1.0) < 0.05, "dBb %.2f (want -1.0)", l.dbb);
+	CHECK(std::isnan(measure(d, 10495.0, 333).dbb), "nothing on an empty channel");
+	auto sl = slots();
+	int narrow = 0;
+	for (auto &x : sl)
+		narrow += x.row == -1;
+	CHECK(sl.size() > 50 && narrow == 7, "channel plan %zu slots", sl.size());
+}
+
+static void test_guidevars()
+{
+	GuideContext c;
+	c.cfg.callsign = "m0cke";
+	c.cfg.freq_mhz = 2408.25;
+	c.cfg.sr_ks = 333;
+	c.cfg.fec = "2/3";
+	c.codec = "H.265";
+	c.dbb = -1.04;
+	c.started = 1798545600;
+	time_t now = 1798545600 + 3725;
+	std::string r = expand_guide("%CALL% %down% MHz %PROFILE% %CODEC% %DBB% %UPTIME% %UTC% %NOPE% 100%", c, now);
+	CHECK(r == "M0CKE 10497.750 MHz 333KS QPSK 2/3 H.265 -1.0 dBb 01:02 13:02 UTC %NOPE% 100%", "expand: %s", r.c_str());
+}
+
 static void test_mqtt()
 {
 	auto c = Mqtt::connect_packet("datvtx-obs", 30);
@@ -417,6 +554,9 @@ int main()
 	test_config_roundtrip();
 	test_mux();
 	test_av1();
+	test_guide();
+	test_qo100();
+	test_guidevars();
 	test_mqtt();
 	test_commands();
 	test_live();

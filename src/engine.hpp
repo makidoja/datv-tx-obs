@@ -10,6 +10,7 @@
 #include <obs.h>
 
 #include <atomic>
+#include <ctime>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -41,6 +42,13 @@ public:
 	void set_gain(double db);
 	void set_frequency(double mhz);
 	void set_lip_sync_ms(int ms) { mux_.set_audio_offset_ms(ms); }
+	void set_guide(const std::string &title, const std::string &text) { mux_.set_guide(title, text); }
+	/// H.264 / H.265 / AV1 of what is running (or chosen)
+	std::string codec_label() const { return codec_label_; }
+	double fps() const { return fps_; }
+	time_t started() const { return started_; }
+	time_t ptt_since() const { return ptt_since_; }
+	int pcr_ms() const { return pcr_ms_; }
 
 	MuxStats stats() { return mux_.stats(); }
 	double ts_k() const { return ts_k_; }
@@ -74,7 +82,10 @@ private:
 	std::vector<uint8_t> vheader_;
 	bool vheader_done_ = false;
 	double ts_k_ = 0, video_k_ = 0;
-	std::string encoder_name_;
+	std::string encoder_name_, codec_label_;
+	double fps_ = 0;
+	time_t started_ = 0, ptt_since_ = 0;
+	int pcr_ms_ = 20;
 };
 
 } // namespace datvtx

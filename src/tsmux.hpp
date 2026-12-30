@@ -7,7 +7,11 @@
 // go in the place of null packets, so they cost nothing when there is padding.
 #pragma once
 
+#include "eit.hpp"
+
 #include <atomic>
+#include <ctime>
+#include <memory>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -33,11 +37,13 @@ struct MuxConfig {
 	bool has_audio = true;
 	int audio_rate = 48000, audio_channels = 2;
 	int pcr_ms = 20, pat_ms = 100, sdt_ms = 1000;
+	int guide_ms = 1000;               // programme guide and time, how often
 	int delay_ms = 1000;               // how far the stream runs ahead of the decoder
 };
 
 struct MuxStats {
 	uint64_t packets = 0, nulls = 0, pcrs = 0;
+	uint64_t guide = 0;                // guide (EIT/TDT) packets sent
 	uint64_t late = 0;                 // PES that started after their decode time (too much data for the channel)
 	double queue_ms = 0;               // data waiting, in ms of channel time
 	double video_kbps = 0, audio_kbps = 0;
@@ -66,6 +72,10 @@ public:
 
 	/// Lip sync: sound later (+) or earlier (-) than the picture, ms. Takes effect at once.
 	void set_audio_offset_ms(int ms) { audio_offset_ms_ = ms; }
+	/// Programme guide entry (UTF-8); both blank = no guide. Can change while running.
+	void set_guide(const std::string &title, const std::string &text);
+	/// For tests: the UTC clock the guide uses.
+	std::function<time_t()> utc_clock = [] { return time(nullptr); };
 
 	MuxStats stats();
 
@@ -105,7 +115,12 @@ private:
 	int64_t audio_acc_pts_us_ = 0;
 	int audio_acc_frames_ = 0;
 
-	std::vector<uint8_t> pat_, pmt_, sdt_;
+	std::vector<uint8_t> pat_, pmt_, sdt_, sdt_pf_;   // sdt_pf_: marked as having a guide
+	std::unique_ptr<Guide> guide_;
+	std::deque<TsPacket> guide_q_;
+	std::atomic<bool> guide_on_{false};
+	uint64_t next_guide_ns_ = 0, n_guide_ = 0;
+	std::string guide_title_, guide_text_;
 	uint8_t cc_pat_ = 0, cc_pmt_ = 0, cc_sdt_ = 0, cc_video_ = 0, cc_audio_ = 0;
 	uint64_t next_pat_ns_ = 0, next_sdt_ns_ = 0, next_pcr_ns_ = 0;
 	int pending_pmt_ = 0;   // PMT goes right after each PAT

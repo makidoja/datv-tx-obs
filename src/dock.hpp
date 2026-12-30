@@ -6,6 +6,8 @@
 
 #include <QWidget>
 
+#include <limits>
+
 class QComboBox;
 class QLineEdit;
 class QSpinBox;
@@ -16,6 +18,10 @@ class QSlider;
 class QLabel;
 class QPlainTextEdit;
 class QTimer;
+
+namespace datvtx {
+class Spectrum;
+}
 
 namespace datvtx {
 
@@ -31,6 +37,8 @@ private slots:
 	void on_ptt();
 	void on_tick();
 	void refresh_state();
+	void on_channel(double downlink_mhz, int sr);
+	void on_level(double dbb);
 
 private:
 	void build();
@@ -40,6 +48,9 @@ private:
 	void refill_fec();
 	void update_rates();
 	void add_log(const QString &s);
+	void push_guide();
+	void level_tick();
+	double level_target() const;
 
 	Config cfg_;
 	QComboBox *radio_, *standard_, *constel_, *sr_, *fec_, *frames_, *rolloff_, *encoder_, *size_, *fps_;
@@ -50,7 +61,15 @@ private:
 	QPushButton *start_, *ptt_;
 	QSlider *gain_slider_;
 	QLabel *rates_, *status_;
-	QPlainTextEdit *log_;
+	QPlainTextEdit *log_, *guide_text_;
+	QLineEdit *guide_title_, *targets_;
+	QCheckBox *spec_on_, *backoff_;
+	QPushButton *level_;
+	Spectrum *spectrum_;
+	QLabel *pcr_;
+	double dbb_ = std::numeric_limits<double>::quiet_NaN();
+	qint64 level_next_ms_ = 0, over_since_ms_ = 0, last_backoff_ms_ = 0;
+	bool level_said_ = false;
 	QTimer *timer_;
 	bool loading_ = false;
 };

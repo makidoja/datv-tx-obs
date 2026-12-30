@@ -27,6 +27,11 @@ endif()
 if(ENABLE_QT)
   find_package(Qt6 REQUIRED COMPONENTS Widgets Core)
   target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets)
+  if(NOT OS_WINDOWS)
+    # the BATC spectrum feed's TLS (Windows uses WinHTTP)
+    find_package(Qt6 REQUIRED COMPONENTS Network)
+    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Network)
+  endif()
   target_compile_options(
     ${CMAKE_PROJECT_NAME}
     PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
@@ -49,10 +54,16 @@ target_sources(
     src/engine.cpp
     src/dock.cpp
     src/dock.hpp
+    src/eit.cpp
+    src/guidevars.cpp
+    src/qo100.cpp
+    src/batc-feed.cpp
+    src/spectrum.cpp
+    src/spectrum.hpp
 )
 
 if(OS_WINDOWS)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32)
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32 winhttp)
 endif()
 
 # x265: OBS has no software H.265 encoder, so the plugin brings its own

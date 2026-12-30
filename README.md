@@ -6,14 +6,19 @@ Transmit DATV (DVB-S and DVB-S2) straight from OBS Studio. You don't need DATV-T
 
 By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what a DATV plugin for OBS needs.
 
-## What it does (stage 1)
+## What it does
 
 - A **DATV-TX dock** in OBS with START/STOP, PTT and a power control.
 - **Radios:**
   - **Pluto with the F5OEO firmware.** The plugin sets the Pluto up over MQTT (frequency, symbol rate, FEC, modulation, pilots, frames, roll-off, power) and sends the stream to it on UDP port 8282. START leaves the Pluto muted; PTT puts it on air.
   - **UDP stream only.** The stream goes to any address and port (Portsdown, a LibreSDR running Tezuka in stream mode, another PC). This mode has no radio control and no PTT.
 - **Signal:** DVB-S2 (QPSK, 8PSK, 16APSK, 32APSK) or DVB-S (QPSK), any symbol rate, every FEC, pilots, short frames, roll-off 0.20 or 0.15.
-- **Picture:** any H.264 or H.265 encoder in your OBS (x264, NVENC, AMF, QuickSync), scaled to the size you choose, at the OBS frame rate or a fraction of it. The video bitrate is worked out from the channel, the same way DATV-TX does it.
+- **Picture:**
+  - **H.264:** any H.264 encoder in your OBS (x264, NVENC, AMF, QuickSync).
+  - **H.265:** the plugin's own x265 encoder, or any hardware H.265 encoder your OBS has.
+  - **AV1:** OBS's SVT-AV1 (run capped, as in DATV-TX) and AOM AV1, or any hardware AV1 encoder your OBS has. AV1 is carried in the stream the way FFmpeg does it, which is what DATV-OT and OpenTuner decode.
+  - The picture is scaled to the size you choose, at the OBS frame rate or a fraction of it.
+  - The video bitrate is worked out from the channel, the same way DATV-TX does it.
 - **Sound:** AAC from OBS's first audio track.
 - **Lip sync** in ms. It also works while on air.
 - **Power limit,** so the power control can't go above what your PA can take.
@@ -23,10 +28,20 @@ By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what 
   - PAT, PMT and SDT, with your callsign as the service name;
   - for signals of 35 KS and narrower: PCR every 100 ms, and the tables less often.
 
+- **QO-100 spectrum:** the BATC wideband spectrum in the dock, with the channel plan under it.
+  - Click a channel to choose it. While on air, only the frequency changes.
+  - The signal level against the beacon (dBb) is shown in green, amber or red.
+- **LEVEL:** while on air, the power moves towards a target against the beacon, a step every 4 s, never above the power limit.
+  - Targets are set by symbol rate. The default is `66=+1.0; 125=+0.5; 250=0; 333=0; 500=-0.8`.
+  - Optional: the power is turned down automatically while the signal is over the beacon.
+- **Guide:** an EIT now/next entry, plus the time (TDT).
+  - The title and text can use variables such as `%CALL%`, `%TIME%`, `%DOWN%`, `%PROFILE%`, `%CODEC%`, `%DBB%`, `%ONAIR%` and `%UPTIME%`.
+  - The guide packets take the place of null packets, so the channel rate doesn't change.
+- **PCR readout:** how often the PCR is actually sent. The PCR is exact, because it comes from the channel clock.
+
 ## Coming next
 
-- Stage 2: spectrum and the LEVEL check, EIT (now/next), and more narrow-band settings.
-- Stage 3: more radios (LimeSDR, HackRF, Tezuka direct), Tasmota PA switching, web control, and memories.
+- More radios (LimeSDR, HackRF, Tezuka direct), Tasmota PA switching, web control, and memories.
 
 ## Install
 

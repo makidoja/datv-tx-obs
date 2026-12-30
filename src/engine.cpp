@@ -175,6 +175,7 @@ void Engine::start_obs(const Config &c)
 	}
 	bool hevc = strcmp(codec, "hevc") == 0;
 	bool av1 = strcmp(codec, "av1") == 0;
+	codec_label_ = av1 ? "AV1" : hevc ? "H.265" : "H.264";
 	const char *dn = obs_encoder_get_display_name(id.c_str());
 	encoder_name_ = dn ? dn : id;
 
@@ -233,6 +234,8 @@ void Engine::start_obs(const Config &c)
 	m.audio_channels = (int)audio_output_get_channels(audio);
 	bool narrow = is_narrow(c);
 	m.pcr_ms = narrow ? 100 : 20;
+	m.guide_ms = narrow ? 10000 : 1000;
+	pcr_ms_ = m.pcr_ms;
 	m.pat_ms = narrow ? 2000 : ts_k_ < 300 ? 500 : 100;
 	m.sdt_ms = narrow ? 5000 : ts_k_ < 300 ? 2000 : 1000;
 	m.delay_ms = mux_delay_ms(c, ts_k_);
@@ -268,6 +271,12 @@ void Engine::start_obs(const Config &c)
 	log(line);
 	if (narrow)
 		log("Narrow signal: PCR every 100 ms, tables every 2-5 s (DG7NDV's settings).");
+	{
+		struct obs_video_info ovi;
+		fps_ = obs_get_video_info(&ovi) && ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den / std::max(1, c.fps_divisor) : 0;
+	}
+	started_ = time(nullptr);
+	ptt_since_ = 0;
 	set_state(State::Running);
 }
 
@@ -293,6 +302,8 @@ void Engine::stop()
 		return;
 	set_state(State::Stopping);
 	ptt_ = false;
+	ptt_since_ = 0;
+	started_ = 0;
 	std::unique_ptr<Radio> radio;
 	{
 		std::lock_guard<std::mutex> l(radio_m_);
@@ -322,6 +333,7 @@ void Engine::set_ptt(bool on)
 		return;
 	radio_->set_ptt(on);
 	ptt_ = on;
+	ptt_since_ = on ? time(nullptr) : 0;
 	log(on ? "PTT ON." : "PTT OFF.");
 	if (on_state)
 		on_state();

@@ -13,6 +13,6 @@ jobs:
       - name: Build and run
         run: |
           g++ -std=c++17 -O1 -Wall -Wextra -Itests/stub -I/tmp/obs/libobs -Isrc \
-            tests/selftest.cpp src/config.cpp src/net.cpp src/tsmux.cpp src/mqtt.cpp src/radio.cpp \
+            tests/selftest.cpp src/config.cpp src/net.cpp src/tsmux.cpp src/mqtt.cpp src/radio.cpp src/eit.cpp src/qo100.cpp src/guidevars.cpp \
             -lpthread -o selftest
           ./selftest
