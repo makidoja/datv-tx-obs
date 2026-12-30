@@ -1,0 +1,203 @@
+// DATV-TX for OBS - settings and DVB rate calculations
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "config.hpp"
+
+#include <obs-module.h>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace datvtx {
+
+static std::string str(obs_data_t *d, const char *k, const std::string &def)
+{
+	if (!obs_data_has_user_value(d, k))
+		return def;
+	const char *v = obs_data_get_string(d, k);
+	return v ? v : def;
+}
+static int num(obs_data_t *d, const char *k, int def)
+{
+	return obs_data_has_user_value(d, k) ? (int)obs_data_get_int(d, k) : def;
+}
+static double dbl(obs_data_t *d, const char *k, double def)
+{
+	return obs_data_has_user_value(d, k) ? obs_data_get_double(d, k) : def;
+}
+static bool flag(obs_data_t *d, const char *k, bool def)
+{
+	return obs_data_has_user_value(d, k) ? obs_data_get_bool(d, k) : def;
+}
+
+void Config::load(obs_data_t *d)
+{
+	Config def;
+	callsign = str(d, "callsign", def.callsign);
+	provider = str(d, "provider", def.provider);
+	radio = (RadioType)std::clamp(num(d, "radio", (int)def.radio), 0, 1);
+	host = str(d, "host", def.host);
+	udp_port = num(d, "udp_port", def.udp_port);
+	mqtt_port = num(d, "mqtt_port", def.mqtt_port);
+	cmd_root = str(d, "cmd_root", def.cmd_root);
+	freq_mhz = dbl(d, "freq_mhz", def.freq_mhz);
+	dvbs2 = flag(d, "dvbs2", def.dvbs2);
+	constel = str(d, "constel", def.constel);
+	sr_ks = std::clamp(num(d, "sr_ks", def.sr_ks), 25, 4000);
+	fec = str(d, "fec", def.fec);
+	pilots = flag(d, "pilots", def.pilots);
+	short_frames = flag(d, "short_frames", def.short_frames);
+	rolloff = dbl(d, "rolloff", def.rolloff);
+	gain_db = dbl(d, "gain_db", def.gain_db);
+	gain_limit_db = dbl(d, "gain_limit_db", def.gain_limit_db);
+	video_encoder = str(d, "video_encoder", def.video_encoder);
+	width = std::clamp(num(d, "width", def.width), 64, 3840);
+	height = std::clamp(num(d, "height", def.height), 64, 2160);
+	fps_divisor = std::clamp(num(d, "fps_divisor", def.fps_divisor), 1, 10);
+	keyint_s = std::clamp(num(d, "keyint_s", def.keyint_s), 1, 20);
+	audio_kbps = std::clamp(num(d, "audio_kbps", def.audio_kbps), 16, 320);
+	mux_delay_ms = std::clamp(num(d, "mux_delay_ms", def.mux_delay_ms), 0, 20000);
+	video_pid = num(d, "video_pid", def.video_pid);
+	audio_pid = num(d, "audio_pid", def.audio_pid);
+	pmt_pid = num(d, "pmt_pid", def.pmt_pid);
+	service_id = num(d, "service_id", def.service_id);
+	ts_id = num(d, "ts_id", def.ts_id);
+	network_id = num(d, "network_id", def.network_id);
+	if (!dvbs2)
+		constel = "qpsk";
+}
+
+void Config::save(obs_data_t *d) const
+{
+	obs_data_set_string(d, "callsign", callsign.c_str());
+	obs_data_set_string(d, "provider", provider.c_str());
+	obs_data_set_int(d, "radio", (int)radio);
+	obs_data_set_string(d, "host", host.c_str());
+	obs_data_set_int(d, "udp_port", udp_port);
+	obs_data_set_int(d, "mqtt_port", mqtt_port);
+	obs_data_set_string(d, "cmd_root", cmd_root.c_str());
+	obs_data_set_double(d, "freq_mhz", freq_mhz);
+	obs_data_set_bool(d, "dvbs2", dvbs2);
+	obs_data_set_string(d, "constel", constel.c_str());
+	obs_data_set_int(d, "sr_ks", sr_ks);
+	obs_data_set_string(d, "fec", fec.c_str());
+	obs_data_set_bool(d, "pilots", pilots);
+	obs_data_set_bool(d, "short_frames", short_frames);
+	obs_data_set_double(d, "rolloff", rolloff);
+	obs_data_set_double(d, "gain_db", gain_db);
+	obs_data_set_double(d, "gain_limit_db", gain_limit_db);
+	obs_data_set_string(d, "video_encoder", video_encoder.c_str());
+	obs_data_set_int(d, "width", width);
+	obs_data_set_int(d, "height", height);
+	obs_data_set_int(d, "fps_divisor", fps_divisor);
+	obs_data_set_int(d, "keyint_s", keyint_s);
+	obs_data_set_int(d, "audio_kbps", audio_kbps);
+	obs_data_set_int(d, "mux_delay_ms", mux_delay_ms);
+	obs_data_set_int(d, "video_pid", video_pid);
+	obs_data_set_int(d, "audio_pid", audio_pid);
+	obs_data_set_int(d, "pmt_pid", pmt_pid);
+	obs_data_set_int(d, "service_id", service_id);
+	obs_data_set_int(d, "ts_id", ts_id);
+	obs_data_set_int(d, "network_id", network_id);
+}
+
+// ------------------------------------------------------------------ rates
+
+static int bits_per_symbol(const std::string &c)
+{
+	if (c == "8psk")
+		return 3;
+	if (c == "16apsk")
+		return 4;
+	if (c == "32apsk")
+		return 5;
+	return 2;
+}
+
+static double fec_value(const std::string &f)
+{
+	auto s = f.find('/');
+	if (s == std::string::npos)
+		return 0.5;
+	double a = atof(f.substr(0, s).c_str()), b = atof(f.substr(s + 1).c_str());
+	return b > 0 ? a / b : 0.5;
+}
+
+// DVB-S2 corrections (x 1/10000), as DATV-NotSoEasy / DATV-TX
+static int ts_correction(const std::string &c, const std::string &f)
+{
+	static const std::map<std::string, std::map<std::string, int>> t = {
+		{"qpsk", {{"1/4", 9895}, {"1/3", 9935}, {"2/5", 9970}, {"1/2", 9978}, {"3/5", 9994}, {"2/3", 10010},
+			  {"3/4", 10009}, {"4/5", 10014}, {"5/6", 10021}, {"8/9", 10028}, {"9/10", 10030}}},
+		{"8psk", {{"3/5", 9980}, {"2/3", 9988}, {"3/4", 9995}, {"5/6", 10005}, {"8/9", 10015}, {"9/10", 10016}}},
+		{"16apsk", {{"2/3", 9980}, {"3/4", 9981}, {"5/6", 9992}, {"8/9", 10001}, {"9/10", 10002}}},
+		{"32apsk", {{"3/4", 9967}, {"5/6", 9977}, {"8/9", 9987}, {"9/10", 9988}}},
+	};
+	auto a = t.find(c);
+	if (a == t.end())
+		return 10000;
+	auto b = a->second.find(f);
+	return b == a->second.end() ? 10000 : b->second;
+}
+
+double ts_bitrate_k(const Config &c)
+{
+	double ts = bits_per_symbol(c.constel) * c.sr_ks * 188.0 / 204.0 * fec_value(c.fec);
+	if (c.dvbs2) {
+		ts = ts * 1075.0 / 1000.0;
+		ts = ts * ts_correction(c.constel, c.fec) / 10000.0;
+		if (c.short_frames)
+			ts = ts * 9484.0 / 10000.0;
+		if (c.pilots)
+			ts = ts * 9766.0 / 10000.0;
+	}
+	return std::floor(ts * 1000.0) / 1000.0;   // to the bit/s (DATV-TX: exact PCR timing)
+}
+
+bool is_narrow(const Config &c)
+{
+	return c.sr_ks <= 35;
+}
+
+double video_budget_k(const Config &c, double ts_k)
+{
+	// TS headers (4/188), PES and ADTS headers, and the tables: about 4 %. The encoder's own rate wanders a little:
+	// keep 8 % in hand. Sound: its bitrate plus ADTS and PES headers.
+	double audio = c.audio_kbps * 1.06;
+	double v = ts_k * 0.88 - audio - 2.0;
+	return std::max(10.0, std::floor(v));
+}
+
+int mux_delay_ms(const Config &c, double ts_k)
+{
+	if (c.mux_delay_ms > 0)
+		return c.mux_delay_ms;
+	// room to send a full picture ahead of its time: a keyframe can be several times an average frame
+	if (ts_k < 60)
+		return 4000;
+	if (ts_k < 250)
+		return 2000;
+	if (ts_k < 800)
+		return 1200;
+	return 800;
+}
+
+std::vector<std::string> fec_list(bool dvbs2, const std::string &constel)
+{
+	if (!dvbs2)
+		return {"1/2", "2/3", "3/4", "5/6", "7/8"};
+	if (constel == "8psk")
+		return {"3/5", "2/3", "3/4", "5/6", "8/9", "9/10"};
+	if (constel == "16apsk")
+		return {"2/3", "3/4", "4/5", "5/6", "8/9", "9/10"};
+	if (constel == "32apsk")
+		return {"3/4", "4/5", "5/6", "8/9", "9/10"};
+	return {"1/4", "1/3", "2/5", "1/2", "3/5", "2/3", "3/4", "4/5", "5/6", "8/9", "9/10"};
+}
+
+std::vector<int> symbol_rates()
+{
+	return {33, 66, 125, 250, 333, 500, 1000, 1500, 2000};
+}
+
+} // namespace datvtx

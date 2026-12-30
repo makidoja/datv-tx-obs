@@ -1,0 +1,63 @@
+# DATV-TX for OBS
+
+Transmit DATV (DVB-S and DVB-S2) straight from OBS Studio. You don't need DATV-TX, FFmpeg or any other program: OBS encodes the picture and sound, the plugin builds the transport stream at the exact channel rate, and sends it to the radio.
+
+**Status: 0.1, first test build.** Windows (x64) and Linux (Ubuntu 24.04).
+
+By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what a DATV plugin for OBS needs.
+
+## What it does (stage 1)
+
+- A **DATV-TX dock** in OBS with START/STOP, PTT and a power control.
+- **Radios:**
+  - **Pluto with the F5OEO firmware.** The plugin sets the Pluto up over MQTT (frequency, symbol rate, FEC, modulation, pilots, frames, roll-off, power) and sends the stream to it on UDP port 8282. START leaves the Pluto muted; PTT puts it on air.
+  - **UDP stream only.** The stream goes to any address and port (Portsdown, a LibreSDR running Tezuka in stream mode, another PC). This mode has no radio control and no PTT.
+- **Signal:** DVB-S2 (QPSK, 8PSK, 16APSK, 32APSK) or DVB-S (QPSK), any symbol rate, every FEC, pilots, short frames, roll-off 0.20 or 0.15.
+- **Picture:** any H.264 or H.265 encoder in your OBS (x264, NVENC, AMF, QuickSync), scaled to the size you choose, at the OBS frame rate or a fraction of it. The video bitrate is worked out from the channel, the same way DATV-TX does it.
+- **Sound:** AAC from OBS's first audio track.
+- **Lip sync** in ms. It also works while on air.
+- **Power limit,** so the power control can't go above what your PA can take.
+- **Transport stream:**
+  - sent at exactly the channel rate, with null-packet padding;
+  - PCR every 20 ms, timed to the packet's place in the stream;
+  - PAT, PMT and SDT, with your callsign as the service name;
+  - for signals of 35 KS and narrower: PCR every 100 ms, and the tables less often.
+
+## Coming next
+
+- Stage 2: spectrum and the LEVEL check, EIT (now/next), and more narrow-band settings.
+- Stage 3: more radios (LimeSDR, HackRF, Tezuka direct), Tasmota PA switching, web control, and memories.
+
+## Install
+
+Download the build for your system from the [Releases](https://github.com/makidoja/datv-tx-obs/releases) page, or from the latest run on the [Actions](https://github.com/makidoja/datv-tx-obs/actions) page.
+
+- **Windows:** unzip the file into `C:\ProgramData\obs-studio\plugins\`, so that you have `C:\ProgramData\obs-studio\plugins\datv-tx-obs\bin\64bit\datv-tx-obs.dll`. If there's an installer (.exe), run that instead.
+- **Linux (Ubuntu 24.04):** install the `.deb`.
+
+Then start OBS and open the dock from **Docks → DATV-TX**.
+
+OBS 31 or later is needed.
+
+## Use
+
+1. In the dock, set the radio and its address. For a Pluto the address is usually `192.168.2.1`.
+2. Enter your callsign.
+3. Set the frequency, the signal settings, and the picture and sound settings. The line under the settings shows the channel rate and the video bitrate you'll get.
+4. Press **START**. A Pluto connects and stays muted; the stream starts.
+5. Press **PTT** to go on air, and press it again to come off.
+6. **STOP** mutes the Pluto first, then stops the stream.
+
+Your settings are kept in OBS's plugin settings folder.
+
+## Reporting problems
+
+Please send the dock's log, and the OBS log (**Help → Log Files → Upload Current Log File**), to jim@m0cke.co.uk.
+
+## Building
+
+This project uses the [OBS plugin template](https://github.com/obsproject/obs-plugintemplate). GitHub Actions builds it for Windows and Ubuntu on every push. The self-test (`tests/selftest.cpp`) checks the muxer, the MQTT packets, the Pluto commands and the rate sums, and needs only g++ and the OBS headers.
+
+## Licence
+
+GPL-3.0-or-later.

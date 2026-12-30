@@ -1,0 +1,69 @@
+// DATV-TX for OBS - settings and DVB rate calculations
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct obs_data;
+typedef struct obs_data obs_data_t;
+
+namespace datvtx {
+
+enum class RadioType { PlutoF5oeo = 0, UdpOnly = 1 };
+
+struct Config {
+	// station
+	std::string callsign = "M0ABC";
+	std::string provider = "DATV-TX";
+
+	// radio
+	RadioType radio = RadioType::PlutoF5oeo;
+	std::string host = "192.168.2.1";  // Pluto (F5OEO) or the UDP receiver
+	int udp_port = 8282;
+	int mqtt_port = 1883;
+	std::string cmd_root;              // blank = cmd/pluto/<callsign the Pluto announces>
+
+	// transmission
+	double freq_mhz = 2403.25;
+	bool dvbs2 = true;
+	std::string constel = "qpsk";      // qpsk 8psk 16apsk 32apsk
+	int sr_ks = 333;
+	std::string fec = "2/3";
+	bool pilots = false;
+	bool short_frames = false;
+	double rolloff = 0.20;
+	double gain_db = -20.0;
+	double gain_limit_db = 0.0;
+
+	// encoding
+	std::string video_encoder;         // OBS encoder id, blank = x264
+	int width = 960, height = 540;
+	int fps_divisor = 1;               // OBS frame rate divided by this
+	int keyint_s = 5;
+	int audio_kbps = 32;
+	int mux_delay_ms = 0;              // 0 = automatic
+
+	// transport stream
+	int video_pid = 256, audio_pid = 257, pmt_pid = 4095, service_id = 1, ts_id = 4095, network_id = 1;
+
+	void load(obs_data_t *d);
+	void save(obs_data_t *d) const;
+};
+
+// --- rates (the same calculation as DATV-TX)
+
+/// Useful TS bitrate of the channel, kbit/s.
+double ts_bitrate_k(const Config &c);
+/// Video bitrate to ask of the encoder, kbit/s: what is left after the sound and the stream's own overhead, with room
+/// to spare (this muxer sends tables and PCR in padding, so the overhead is small).
+double video_budget_k(const Config &c, double ts_k);
+/// Mux delay: how long ahead of the decoder the stream runs (room to send a full picture), ms.
+int mux_delay_ms(const Config &c, double ts_k);
+/// 35 KS and below: a narrow signal (DG7NDV's settings: PCR every 100 ms, tables less often).
+bool is_narrow(const Config &c);
+
+std::vector<std::string> fec_list(bool dvbs2, const std::string &constel);
+std::vector<int> symbol_rates();
+
+} // namespace datvtx

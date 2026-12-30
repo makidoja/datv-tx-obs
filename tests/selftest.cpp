@@ -1,0 +1,337 @@
+// DATV-TX for OBS - self test of the parts that don't need OBS: muxer, MQTT packets, radio commands, rates.
+// Builds with g++ alone (libobs functions are stubbed below). Run by CI on Linux.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "config.hpp"
+#include "mqtt.hpp"
+#include "radio.hpp"
+#include "tsmux.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <thread>
+
+// ---- libobs stubs
+extern "C" {
+uint64_t os_gettime_ns(void)
+{
+	return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+bool os_sleepto_ns(uint64_t t)
+{
+	uint64_t n = os_gettime_ns();
+	if (t <= n)
+		return false;
+	std::this_thread::sleep_for(std::chrono::nanoseconds(t - n));
+	return true;
+}
+void os_sleep_ms(uint32_t ms)
+{
+	std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+void os_set_thread_name(const char *) {}
+}
+struct obs_data {
+	std::map<std::string, std::string> v;
+};
+extern "C" {
+bool obs_data_has_user_value(obs_data_t *d, const char *n)
+{
+	return d->v.count(n) > 0;
+}
+const char *obs_data_get_string(obs_data_t *d, const char *n)
+{
+	return d->v[n].c_str();
+}
+long long obs_data_get_int(obs_data_t *d, const char *n)
+{
+	return atoll(d->v[n].c_str());
+}
+double obs_data_get_double(obs_data_t *d, const char *n)
+{
+	return atof(d->v[n].c_str());
+}
+bool obs_data_get_bool(obs_data_t *d, const char *n)
+{
+	return d->v[n] == "1";
+}
+void obs_data_set_string(obs_data_t *d, const char *n, const char *s)
+{
+	d->v[n] = s;
+}
+void obs_data_set_int(obs_data_t *d, const char *n, long long x)
+{
+	d->v[n] = std::to_string(x);
+}
+void obs_data_set_double(obs_data_t *d, const char *n, double x)
+{
+	char b[64];
+	snprintf(b, sizeof(b), "%.17g", x);
+	d->v[n] = b;
+}
+void obs_data_set_bool(obs_data_t *d, const char *n, bool x)
+{
+	d->v[n] = x ? "1" : "0";
+}
+}
+
+using namespace datvtx;
+
+static int fails = 0, passes = 0;
+#define CHECK(cond, ...)                          \
+	do {                                      \
+		if (cond) {                       \
+			passes++;                 \
+		} else {                          \
+			fails++;                  \
+			printf("FAIL %s: ", #cond); \
+			printf(__VA_ARGS__);      \
+			printf("\n");             \
+		}                                 \
+	} while (0)
+
+static int pid_of(const uint8_t *p)
+{
+	return ((p[1] & 0x1F) << 8) | p[2];
+}
+static bool has_pcr(const uint8_t *p)
+{
+	return (p[3] & 0x20) && p[4] >= 7 && (p[5] & 0x10);
+}
+static uint64_t pcr_of(const uint8_t *p)
+{
+	uint64_t base = ((uint64_t)p[6] << 25) | ((uint64_t)p[7] << 17) | ((uint64_t)p[8] << 9) | ((uint64_t)p[9] << 1) | (p[10] >> 7);
+	uint64_t ext = ((uint64_t)(p[10] & 1) << 8) | p[11];
+	return base * 300 + ext;
+}
+
+static void test_rates()
+{
+	Config c;
+	c.dvbs2 = true;
+	c.constel = "qpsk";
+	c.sr_ks = 333;
+	c.fec = "2/3";
+	double ts = ts_bitrate_k(c);
+	CHECK(ts > 400 && ts < 460, "QPSK 333 2/3 = %.3f kbit/s", ts);
+	CHECK(std::fabs(ts * 1000 - std::floor(ts * 1000)) < 1e-6, "floored to the bit/s: %.4f", ts);
+	double v = video_budget_k(c, ts);
+	CHECK(v > 300 && v < ts, "video budget %.0f of %.1f", v, ts);
+	c.dvbs2 = false;
+	c.fec = "1/2";
+	double s1 = ts_bitrate_k(c);
+	double want = std::floor(2 * 333.0 * 188 / 204 * 0.5 * 1000) / 1000;
+	CHECK(std::fabs(s1 - want) < 0.002, "DVB-S QPSK 333 1/2 = %.3f, want %.3f", s1, want);
+	c.sr_ks = 33;
+	CHECK(is_narrow(c), "33 KS is narrow");
+	CHECK(mux_delay_ms(c, ts_bitrate_k(c)) >= 2000, "narrow gets a long mux delay");
+	printf("rates: S2 QPSK 333 2/3 %.3f kbit/s, video %.0f\n", ts, v);
+}
+
+static void test_config_roundtrip()
+{
+	Config a;
+	a.callsign = "M0CKE";
+	a.sr_ks = 125;
+	a.fec = "3/4";
+	a.freq_mhz = 2405.5;
+	a.pilots = true;
+	a.radio = RadioType::UdpOnly;
+	obs_data d;
+	a.save(&d);
+	Config b;
+	b.load(&d);
+	CHECK(b.callsign == "M0CKE" && b.sr_ks == 125 && b.fec == "3/4" && b.pilots && b.radio == RadioType::UdpOnly &&
+		      std::fabs(b.freq_mhz - 2405.5) < 1e-9,
+	      "settings survive save and load");
+}
+
+static void test_mux()
+{
+	MuxConfig m;
+	m.bps = 440000;
+	m.delay_ms = 1000;
+	TsMux mux;
+	mux.configure_for_test(m);
+	// a keyframe and some sound, in the queue before the packets are built
+	std::vector<uint8_t> frame(6000, 0x55);
+	const uint8_t hdr[] = {0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xce};
+	uint64_t t0 = 1000000000ull;
+	mux.push_video(frame.data(), frame.size(), (int64_t)(t0 / 1000), (int64_t)(t0 / 1000), true, hdr, sizeof(hdr));
+	std::vector<uint8_t> aac(100, 0x21);
+	for (int i = 0; i < 20; i++)
+		mux.push_audio(aac.data(), aac.size(), (int64_t)(t0 / 1000) + i * 21333);
+
+	std::vector<uint8_t> ts;
+	int n = (int)(440000 / 8 / 188);   // 1 s of channel
+	mux.build_for_test(t0, n, ts);
+	CHECK(ts.size() == (size_t)n * 188, "size");
+	int bad = 0, pat = 0, pmt = 0, sdt = 0, vid = 0, aud = 0, nul = 0, pcrs = 0;
+	uint64_t last_pcr = 0, max_gap = 0;
+	int last_pcr_i = -1;
+	double pkt_s = 188.0 * 8 / 440000;
+	double worst_err_ns = 0;
+	std::map<int, int> cc;
+	int cc_bad = 0;
+	for (int i = 0; i < n; i++) {
+		const uint8_t *p = &ts[(size_t)i * 188];
+		if (p[0] != 0x47)
+			bad++;
+		int pid = pid_of(p);
+		if (pid == 0)
+			pat++;
+		else if (pid == m.pmt_pid)
+			pmt++;
+		else if (pid == 0x11)
+			sdt++;
+		else if (pid == 0x1FFF)
+			nul++;
+		else if (pid == m.audio_pid)
+			aud++;
+		if (pid == m.video_pid && (p[3] & 0x10))
+			vid++;
+		if (pid != 0x1FFF && (p[3] & 0x10)) {   // continuity counter on payload packets
+			int c = p[3] & 0x0F;
+			if (cc.count(pid) && c != ((cc[pid] + 1) & 15))
+				cc_bad++;
+			cc[pid] = c;
+		}
+		if (has_pcr(p)) {
+			uint64_t pcr = pcr_of(p);
+			// PCR must match the packet's place in the stream: 27 MHz clock against the channel rate
+			double ideal = (double)(t0 + (uint64_t)(i * pkt_s * 1e9)) * 27.0 / 1000.0;
+			double err = std::fabs((double)pcr - std::fmod(ideal, 8589934592.0 * 300)) / 27.0 * 1000.0;
+			if (err > worst_err_ns)
+				worst_err_ns = err;
+			if (last_pcr_i >= 0) {
+				uint64_t gap = pcr - last_pcr;
+				if (gap > max_gap)
+					max_gap = gap;
+				double want = (i - last_pcr_i) * pkt_s * 27e6;
+				CHECK(std::fabs((double)gap - want) < 30, "PCR step %llu vs %.0f", (unsigned long long)gap, want);
+			}
+			last_pcr = pcr;
+			last_pcr_i = i;
+			pcrs++;
+		}
+	}
+	CHECK(bad == 0, "%d packets without 0x47", bad);
+	CHECK(pat >= 9 && pmt >= 9, "PAT %d PMT %d in 1 s (every 100 ms)", pat, pmt);
+	CHECK(sdt >= 1, "SDT %d", sdt);
+	CHECK(vid >= 32, "video packets %d (6000 bytes)", vid);
+	CHECK(aud >= 10, "audio packets %d", aud);
+	CHECK(pcrs >= 45, "PCRs %d in 1 s (every 20 ms)", pcrs);
+	CHECK(max_gap <= 27000ull * 21, "PCR gap %.1f ms", max_gap / 27000.0);
+	CHECK(worst_err_ns < 40, "PCR error %.1f ns", worst_err_ns);
+	CHECK(cc_bad == 0, "%d continuity errors", cc_bad);
+	CHECK(nul > 0, "padding %d", nul);
+
+	// PAT CRC
+	for (int i = 0; i < n; i++) {
+		const uint8_t *p = &ts[(size_t)i * 188];
+		if (pid_of(p) == 0 && (p[1] & 0x40)) {
+			const uint8_t *sec = p + 5 + p[4];
+			int len = ((sec[1] & 0x0F) << 8) | sec[2];
+			CHECK(TsMux::crc32(sec, (size_t)len + 3) == 0, "PAT CRC");
+			break;
+		}
+	}
+	// the first video PES: start code, stream E0, PTS = (t0 + delay) in 90 kHz, AUD first, then the header
+	for (int i = 0; i < n; i++) {
+		const uint8_t *p = &ts[(size_t)i * 188];
+		if (pid_of(p) == m.video_pid && (p[1] & 0x40)) {
+			const uint8_t *pl = (p[3] & 0x20) ? p + 5 + p[4] : p + 4;
+			CHECK(pl[0] == 0 && pl[1] == 0 && pl[2] == 1 && pl[3] == 0xE0, "video PES start");
+			const uint8_t *ph = pl + 9;
+			int64_t pts = ((int64_t)(ph[0] & 0x0E) << 29) | ((int64_t)ph[1] << 22) | ((int64_t)(ph[2] & 0xFE) << 14) |
+				      ((int64_t)ph[3] << 7) | (ph[4] >> 1);
+			int64_t want = (int64_t)((t0 / 1000 + 1000000) * 9 / 100) & ((1ll << 33) - 1);
+			CHECK(pts == want, "video PTS %lld want %lld", (long long)pts, (long long)want);
+			const uint8_t *es = pl + 9 + pl[8];
+			CHECK(es[0] == 0 && es[1] == 0 && es[2] == 0 && es[3] == 1 && es[4] == 0x09, "AUD first");
+			CHECK(memcmp(es + 6, hdr, sizeof(hdr)) == 0, "SPS/PPS after the AUD on a keyframe");
+			break;
+		}
+	}
+	printf("mux: %d packets, PAT %d, SDT %d, video %d, audio %d, PCR %d (worst %.1f ns), padding %d\n", n, pat, sdt, vid, aud,
+	       pcrs, worst_err_ns, nul);
+}
+
+static void test_mqtt()
+{
+	auto c = Mqtt::connect_packet("datvtx-obs", 30);
+	CHECK(c.size() > 12 && c[0] == 0x10 && memcmp(&c[4], "MQTT", 4) == 0 && c[8] == 4, "CONNECT 3.1.1");
+	auto p = Mqtt::publish_packet("cmd/pluto/M0CKE/tx/mute", "1");
+	int type = 0;
+	std::string topic, payload;
+	size_t used = 0;
+	int r = Mqtt::parse(p.data(), p.size(), type, topic, payload, used);
+	CHECK(r > 0 && type == 3 && topic == "cmd/pluto/M0CKE/tx/mute" && payload == "1" && used == p.size(), "PUBLISH round trip");
+	CHECK(Mqtt::parse(p.data(), p.size() - 1, type, topic, payload, used) == 0, "half a packet waits for more");
+	std::string big(300, 'x');
+	auto pb = Mqtt::publish_packet("t", big);
+	CHECK(pb[1] & 0x80, "two-byte remaining length");
+	r = Mqtt::parse(pb.data(), pb.size(), type, topic, payload, used);
+	CHECK(r > 0 && payload == big, "long PUBLISH round trip");
+	auto s = Mqtt::subscribe_packet(1, "dt/#");
+	CHECK(s[0] == 0x82, "SUBSCRIBE");
+}
+
+static void test_commands()
+{
+	Config c;
+	c.host = "192.168.2.1";
+	c.freq_mhz = 2403.25;
+	c.sr_ks = 333;
+	c.fec = "2/3";
+	c.gain_db = -5;
+	c.gain_limit_db = -10;
+	c.rolloff = 0.15;
+	auto cmds = F5oeoRadio::commands(c);
+	std::map<std::string, std::string> m(cmds.begin(), cmds.end());
+	CHECK(cmds.front().first == "tx/mute" && cmds.front().second == "1", "starts muted");
+	CHECK(m["tx/frequency"] == "2403.25e6", "frequency %s", m["tx/frequency"].c_str());
+	CHECK(m["tx/dvbs2/sr"] == "333000", "sr %s", m["tx/dvbs2/sr"].c_str());
+	CHECK(m["tx/gain"] == "-10", "gain held at the limit: %s", m["tx/gain"].c_str());
+	CHECK(m["tx/dvbs2/tssourceaddress"] == "192.168.2.1:8282", "ts source %s", m["tx/dvbs2/tssourceaddress"].c_str());
+	CHECK(m["tx/dvbs2/firfilter"] == "1", "roll-off 0.15");
+	CHECK(m["tx/stream/mode"] == "dvbs2-ts", "mode");
+	c.dvbs2 = false;
+	CHECK(F5oeoRadio::commands(c)[6].second == "dvbs", "DVB-S mode");
+}
+
+static void test_live()
+{
+	// the real sender thread for 2 s: the rate it sends at must be the channel rate
+	MuxConfig m;
+	m.bps = 250000;
+	TsMux mux;
+	size_t bytes = 0;
+	int datagrams = 0;
+	mux.start(m, [&](const uint8_t *, size_t n) {
+		bytes += n;
+		datagrams++;
+	});
+	std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+	auto st = mux.stats();
+	mux.stop();
+	double rate = bytes * 8.0 / st.seconds;
+	CHECK(std::fabs(rate - m.bps) / m.bps < 0.02, "sent at %.0f bit/s, want %.0f", rate, m.bps);
+	CHECK(bytes == (size_t)datagrams * 7 * 188, "7 packets per datagram");
+	printf("live: %.0f bit/s over %.2f s, %d datagrams\n", rate, st.seconds, datagrams);
+}
+
+int main()
+{
+	test_rates();
+	test_config_roundtrip();
+	test_mux();
+	test_mqtt();
+	test_commands();
+	test_live();
+	printf("%d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
