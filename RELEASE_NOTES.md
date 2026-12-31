@@ -1,5 +1,17 @@
 # DATV-TX for OBS - release notes
 
+## DATV-TX for OBS 0.4.0
+
+**Best settings by symbol rate, and sound off.**
+
+- **OPTIMISE FOR THIS SYMBOL RATE:** sets the best picture size, frame rate, sound and keyframe interval for the symbol rate and encoder, from 35 KS up to 4000 KS.
+  - The size comes from the video bitrate actually left, so H.265 and AV1 get a bigger picture than H.264.
+  - With "Optimise when the symbol rate or encoder changes" ticked (the default), it happens on its own, for example when you click a channel on the spectrum.
+- **Sound on/off:** with sound off, the stream carries no audio at all and the picture gets those bits (best for 66 KS and below).
+- **Frame rate:** shown as real rates, down to OBS ÷ 6 (for example 30, 15, 10, 7.5, 6 or 5 fps).
+- **Remote control:** a new `Optimise` request, and `GetStatus` now reports whether sound is on.
+- **Help:** the presets table and the sound option.
+
 ## DATV-TX for OBS 0.3.0
 
 **Remote control for repeaters and scripts, through OBS's own WebSocket server** (idea from DL5BCA for the DB0OV repeater).
