@@ -10,6 +10,7 @@
 //     GetSettings                      every setting, by the names SetSettings takes
 //     SetSettings {settings: {...}}    change settings; live ones apply at once, the rest at the next START
 //     GetEncoders                      the video encoder ids for "video_encoder"
+//     Optimise                         the best picture/sound settings for the symbol rate (stopped only)
 //   Vendor events: TxStateChanged {state, ptt}, Log {text}
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -59,6 +60,7 @@ REQUEST(req_start, d->remote_start(in, out))
 REQUEST(req_stop, (void)in; d->remote_stop(out))
 REQUEST(req_ptt, d->remote_ptt(in, out))
 REQUEST(req_level, d->remote_level(in, out))
+REQUEST(req_optimise, (void)in; d->remote_optimise(out))
 REQUEST(req_encoders, (void)in; d->remote_encoders(out); obs_data_set_bool(out, "ok", true))
 
 void remote_register()
@@ -74,7 +76,7 @@ void remote_register()
 	} reqs[] = {{"GetStatus", req_status},     {"Start", req_start},
 		    {"Stop", req_stop},            {"SetPtt", req_ptt},
 		    {"SetLevel", req_level},       {"GetSettings", req_get_settings},
-		    {"SetSettings", req_set_settings}, {"GetEncoders", req_encoders}};
+		    {"SetSettings", req_set_settings}, {"GetEncoders", req_encoders}, {"Optimise", req_optimise}};
 	for (auto &r : reqs)
 		if (!obs_websocket_vendor_register_request(g_vendor, r.name, r.fn, nullptr))
 			obs_log(LOG_WARNING, "obs-websocket: could not register %s", r.name);

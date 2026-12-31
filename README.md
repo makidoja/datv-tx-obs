@@ -23,7 +23,8 @@ By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what 
   - **AV1:** OBS's SVT-AV1 (run capped, as in DATV-TX) and AOM AV1, or any hardware AV1 encoder your OBS has. AV1 is carried in the stream the way FFmpeg does it, which is what DATV-OT and OpenTuner decode.
   - The picture is scaled to the size you choose, at the OBS frame rate or a fraction of it.
   - The video bitrate is worked out from the channel, the same way DATV-TX does it.
-- **Sound:** AAC from OBS's first audio track.
+- **Sound:** AAC from OBS's first audio track, or off, which gives its bits to the picture.
+- **OPTIMISE:** the best picture size, frame rate, sound and keyframe interval for the symbol rate and encoder, from 35 KS to 4000 KS. It can happen on its own whenever the symbol rate or encoder changes.
 - **Lip sync** in ms. It also works while on air.
 - **Power limit,** so the power control can't go above what your PA can take.
 - **Transport stream:**
@@ -48,7 +49,7 @@ By Jim M0CKE. Written from scratch, with G4EML's OBS-DATV-TX as a guide to what 
 For repeaters and scripts, the plugin adds obs-websocket vendor requests, vendor name `datv-tx`, for `CallVendorRequest`:
 
 - `GetStatus`, `Start`, `Stop`, `SetPtt`, `SetLevel`
-- `GetSettings`, `SetSettings`, `GetEncoders`
+- `GetSettings`, `SetSettings`, `GetEncoders`, `Optimise`
 
 It also sends the `TxStateChanged` and `Log` events. The help has the details, and [examples/datvtx_remote.py](examples/datvtx_remote.py) is a Python example using `obsws-python`.
 

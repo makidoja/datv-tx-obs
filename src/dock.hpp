@@ -44,6 +44,7 @@ public:
 	void remote_ptt(obs_data_t *in, obs_data_t *out);
 	void remote_level(obs_data_t *in, obs_data_t *out);
 	void remote_encoders(obs_data_t *out);
+	void remote_optimise(obs_data_t *out);
 	static Dock *instance();
 
 private slots:
@@ -64,13 +65,16 @@ private:
 	void add_log(const QString &s);
 	void push_guide();
 	void radio_rows();
+	void apply_optimise(bool asked);
 	void level_tick();
 	double level_target() const;
 
 	Config cfg_;
 	QComboBox *radio_, *standard_, *constel_, *sr_, *fec_, *frames_, *rolloff_, *encoder_, *size_, *fps_;
 	QLineEdit *call_, *host_, *provider_, *device_;
-	QCheckBox *amp_, *cal_;
+	QCheckBox *amp_, *cal_, *sound_, *auto_opt_;
+	QPushButton *optimise_;
+	int last_opt_sr_ = 0;
 	QLabel *radio_help_;
 	QFormLayout *radio_form_;
 	QDoubleSpinBox *freq_, *gain_, *limit_;

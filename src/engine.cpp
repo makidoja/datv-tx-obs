@@ -67,7 +67,7 @@ void Engine::register_output()
 	static obs_output_info info = {};
 	info.id = "datvtx_output";
 	info.flags = OBS_OUTPUT_AV | OBS_OUTPUT_ENCODED;
-	info.encoded_video_codecs = "h264;hevc";
+	info.encoded_video_codecs = "h264;hevc;av1";
 	info.encoded_audio_codecs = "aac";
 	info.get_name = out_name;
 	info.create = out_create;
@@ -76,6 +76,12 @@ void Engine::register_output()
 	info.stop = out_stop;
 	info.encoded_packet = out_packet;
 	obs_register_output(&info);
+	// the same without sound (the stream carries video only)
+	static obs_output_info vinfo = info;
+	vinfo.id = "datvtx_output_video";
+	vinfo.flags = OBS_OUTPUT_VIDEO | OBS_OUTPUT_ENCODED;
+	vinfo.encoded_audio_codecs = nullptr;
+	obs_register_output(&vinfo);
 }
 
 std::vector<std::pair<std::string, std::string>> Engine::video_encoders()
@@ -172,6 +178,10 @@ void Engine::start(const Config &c)
 
 void Engine::start_obs(const Config &c)
 {
+	{
+		struct obs_video_info ovi;
+		fps_ = obs_get_video_info(&ovi) && ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den / std::max(1, c.fps_divisor) : 0;
+	}
 	std::string id = c.video_encoder.empty() ? "obs_x264" : c.video_encoder;
 	const char *codec = obs_get_encoder_codec(id.c_str());
 	if (!codec) {
@@ -206,11 +216,13 @@ void Engine::start_obs(const Config &c)
 	}
 	venc_ = obs_video_encoder_create(id.c_str(), "DATV-TX video", vs, nullptr);
 	obs_data_release(vs);
-	obs_data_t *as = obs_data_create();
-	obs_data_set_int(as, "bitrate", c.audio_kbps);
-	aenc_ = obs_audio_encoder_create("ffmpeg_aac", "DATV-TX audio", as, 0, nullptr);
-	obs_data_release(as);
-	if (!venc_ || !aenc_) {
+	if (c.sound) {
+		obs_data_t *as = obs_data_create();
+		obs_data_set_int(as, "bitrate", c.audio_kbps);
+		aenc_ = obs_audio_encoder_create("ffmpeg_aac", "DATV-TX audio", as, 0, nullptr);
+		obs_data_release(as);
+	}
+	if (!venc_ || (c.sound && !aenc_)) {
 		log("START failed: OBS couldn't create the encoders.");
 		release_obs();
 		stop();
@@ -220,7 +232,8 @@ void Engine::start_obs(const Config &c)
 	if (c.fps_divisor > 1)
 		obs_encoder_set_frame_rate_divisor(venc_, (uint32_t)c.fps_divisor);
 	obs_encoder_set_video(venc_, obs_get_video());
-	obs_encoder_set_audio(aenc_, obs_get_audio());
+	if (aenc_)
+		obs_encoder_set_audio(aenc_, obs_get_audio());
 
 	// the muxer, sending to the radio
 	MuxConfig m;
@@ -234,7 +247,7 @@ void Engine::start_obs(const Config &c)
 	m.service_name = c.callsign;
 	m.provider = c.provider;
 	m.video_type = av1 ? kStreamTypeAv1 : hevc ? kStreamTypeHevc : kStreamTypeH264;
-	m.has_audio = true;
+	m.has_audio = c.sound;
 	audio_t *audio = obs_get_audio();
 	m.audio_rate = (int)audio_output_get_sample_rate(audio);
 	m.audio_channels = (int)audio_output_get_channels(audio);
@@ -262,9 +275,10 @@ void Engine::start_obs(const Config &c)
 
 	vheader_.clear();
 	vheader_done_ = false;
-	output_ = obs_output_create("datvtx_output", "DATV-TX", nullptr, nullptr);
+	output_ = obs_output_create(c.sound ? "datvtx_output" : "datvtx_output_video", "DATV-TX", nullptr, nullptr);
 	obs_output_set_video_encoder(output_, venc_);
-	obs_output_set_audio_encoder(output_, aenc_, 0);
+	if (aenc_)
+		obs_output_set_audio_encoder(output_, aenc_, 0);
 	signal_handler_connect(obs_output_get_signal_handler(output_), "stop", output_stopped, nullptr);
 	if (!obs_output_start(output_)) {
 		const char *e = obs_output_get_last_error(output_);
@@ -273,15 +287,12 @@ void Engine::start_obs(const Config &c)
 		return;
 	}
 	char line[256];
-	snprintf(line, sizeof(line), "On: %s, %u x %u, video %d kbit/s, sound %d kbit/s, channel %.1f kbit/s, mux delay %d ms.",
-		 encoder_name_.c_str(), (unsigned)c.width, (unsigned)c.height, (int)video_k_, c.audio_kbps, ts_k_, m.delay_ms);
+	std::string snd = c.sound ? std::to_string(c.audio_kbps) + " kbit/s sound" : std::string("no sound");
+	snprintf(line, sizeof(line), "On: %s, %u x %u at %.4g fps, video %d kbit/s, %s, channel %.1f kbit/s, mux delay %d ms.",
+		 encoder_name_.c_str(), (unsigned)c.width, (unsigned)c.height, fps_, (int)video_k_, snd.c_str(), ts_k_, m.delay_ms);
 	log(line);
 	if (narrow)
 		log("Narrow signal: PCR every 100 ms, tables every 2-5 s (DG7NDV's settings).");
-	{
-		struct obs_video_info ovi;
-		fps_ = obs_get_video_info(&ovi) && ovi.fps_den ? (double)ovi.fps_num / ovi.fps_den / std::max(1, c.fps_divisor) : 0;
-	}
 	started_ = time(nullptr);
 	ptt_since_ = 0;
 	set_state(State::Running);

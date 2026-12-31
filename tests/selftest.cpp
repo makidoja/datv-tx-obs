@@ -607,6 +607,38 @@ static void test_helper_radio()
 	printf("helper Muntjac: %s\n", err.c_str());
 }
 
+static void test_optimise()
+{
+	double last_video = 0;
+	for (int sr : {35, 66, 125, 250, 333, 500, 1000, 1500, 2000, 4000}) {
+		for (const char *codec : {"h264", "hevc"}) {
+			Config c;
+			c.sr_ks = sr;
+			c.fec = sr >= 1000 ? "3/4" : "2/3";
+			auto o = optimise(c, 30, codec);
+			Config with = c;
+			with.sound = o.sound;
+			with.audio_kbps = o.audio_kbps;
+			double ts = ts_bitrate_k(c);
+			CHECK(o.video_k > 0 && o.video_k < ts && o.fps >= 5 && o.fps <= 30 && o.width >= 160, "%s", o.why.c_str());
+			if (std::string(codec) == "hevc") {
+				CHECK(o.video_k >= last_video, "budget rises with the symbol rate");
+				last_video = o.video_k;
+			}
+			printf("optimise %-4s ts %6.1f  %s\n", codec, ts, o.why.c_str());
+		}
+	}
+	Config c;
+	c.sr_ks = 66;
+	CHECK(!optimise(c, 30, "hevc").sound, "66 KS: no sound");
+	c.sr_ks = 333;
+	c.sound = false;
+	double off = video_budget_k(c, ts_bitrate_k(c), 15);
+	c.sound = true;
+	c.audio_kbps = 24;
+	CHECK(off > video_budget_k(c, ts_bitrate_k(c), 15) + 24, "sound off frees its bits");
+}
+
 static void test_mqtt()
 {
 	auto c = Mqtt::connect_packet("datvtx-obs", 30);
@@ -681,6 +713,7 @@ int main()
 	test_guide();
 	test_qo100();
 	test_guidevars();
+	test_optimise();
 	test_helper_radio();
 	test_mqtt();
 	test_commands();

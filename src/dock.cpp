@@ -245,10 +245,15 @@ void Dock::build()
 	for (auto &s : kSizes)
 		size_->addItem(s.label);
 	fps_ = new QComboBox();
-	fps_->addItem("OBS frame rate", 1);
-	fps_->addItem("Half", 2);
-	fps_->addItem("Third", 3);
-	fps_->addItem("Quarter", 4);
+	{
+		double obs_fps = 30;
+		struct obs_video_info ovi;
+		if (obs_get_video_info(&ovi) && ovi.fps_den)
+			obs_fps = (double)ovi.fps_num / ovi.fps_den;
+		for (int d = 1; d <= 6; d++)
+			fps_->addItem(d == 1 ? QString("%1 fps (OBS)").arg(obs_fps, 0, 'g', 4) : QString("%1 fps (OBS / %2)").arg(obs_fps / d, 0, 'g', 4).arg(d), d);
+		fps_->setToolTip("OBS's own rate is set at Settings - Video - Common FPS Values");
+	}
 	keyint_ = new QSpinBox();
 	keyint_->setRange(1, 20);
 	keyint_->setSuffix(" s");
@@ -265,8 +270,20 @@ void Dock::build()
 	fe->addRow("Size", size_);
 	fe->addRow("Frame rate", fps_);
 	fe->addRow("Keyframe every", keyint_);
-	fe->addRow("Sound", audio_);
+	sound_ = new QCheckBox("On");
+	sound_->setToolTip("Off: no sound in the stream at all, so the picture gets its bits (narrow channels)");
+	{
+		auto row = new QHBoxLayout();
+		row->addWidget(sound_);
+		row->addWidget(audio_, 1);
+		fe->addRow("Sound", row);
+	}
 	fe->addRow("Lip sync", lips_);
+	optimise_ = new QPushButton("OPTIMISE FOR THIS SYMBOL RATE");
+	optimise_->setToolTip("The best picture size, frame rate, sound and keyframe interval for the symbol rate and encoder (35 KS to 4000 KS)");
+	auto_opt_ = new QCheckBox("Optimise when the symbol rate or encoder changes");
+	fe->addRow("", optimise_);
+	fe->addRow("", auto_opt_);
 	v->addWidget(gEnc);
 
 	// --- guide
@@ -409,6 +426,27 @@ void Dock::build()
 	});
 	connect(fec_, &QComboBox::currentIndexChanged, this, changed);
 	connect(sr_, &QComboBox::currentTextChanged, this, changed);
+	connect(sr_, &QComboBox::currentTextChanged, this, [this] {
+		if (!loading_ && cfg_.auto_optimise && cfg_.sr_ks != last_opt_sr_)
+			apply_optimise(false);
+	});
+	connect(encoder_, &QComboBox::currentIndexChanged, this, [this] {
+		if (!loading_ && cfg_.auto_optimise)
+			apply_optimise(false);
+	});
+	connect(optimise_, &QPushButton::clicked, this, [this] { apply_optimise(true); });
+	connect(auto_opt_, &QCheckBox::toggled, this, [this](bool on) {
+		if (loading_)
+			return;
+		cfg_.auto_optimise = on;
+		save_settings();
+		if (on)
+			apply_optimise(false);
+	});
+	connect(sound_, &QCheckBox::toggled, this, [this, changed](bool on) {
+		audio_->setEnabled(on && Engine::get().state() == Engine::State::Stopped);
+		changed();
+	});
 	connect(pilots_, &QCheckBox::toggled, this, changed);
 	for (QLineEdit *l : {host_, call_, provider_})
 		connect(l, &QLineEdit::editingFinished, this, changed);
@@ -544,6 +582,10 @@ void Dock::to_form()
 	fps_->setCurrentIndex(pi >= 0 ? pi : 0);
 	keyint_->setValue(cfg_.keyint_s);
 	audio_->setValue(cfg_.audio_kbps);
+	sound_->setChecked(cfg_.sound);
+	audio_->setEnabled(cfg_.sound);
+	auto_opt_->setChecked(cfg_.auto_optimise);
+	last_opt_sr_ = cfg_.sr_ks;
 	lips_->setValue(cfg_.lip_sync_ms);
 	call_->setText(QString::fromStdString(cfg_.callsign));
 	provider_->setText(QString::fromStdString(cfg_.provider));
@@ -587,6 +629,7 @@ void Dock::from_form()
 	cfg_.fps_divisor = fps_->currentData().toInt();
 	cfg_.keyint_s = keyint_->value();
 	cfg_.audio_kbps = audio_->value();
+	cfg_.sound = sound_->isChecked();
 	cfg_.lip_sync_ms = lips_->value();
 	cfg_.callsign = call_->text().trimmed().toUpper().toStdString();
 	cfg_.provider = provider_->text().trimmed().toStdString();
@@ -654,11 +697,13 @@ void Dock::refresh_state()
 	ptt_->setText(e.ptt() ? "ON AIR" : "PTT");
 	ptt_->setStyleSheet(e.ptt() ? kPttOn : kPttOff);
 	// what can't change while running
-	for (QWidget *w : std::initializer_list<QWidget *>{radio_, host_, port_, device_, amp_, cal_, standard_, constel_, sr_, fec_, pilots_, frames_, rolloff_,
+	for (QWidget *w : std::initializer_list<QWidget *>{radio_, host_, port_, device_, amp_, cal_, sound_, optimise_, auto_opt_, standard_, constel_, sr_, fec_, pilots_, frames_, rolloff_,
 							   encoder_, size_, fps_, keyint_, audio_, call_, provider_})
 		w->setEnabled(stopped);
-	if (stopped)
+	if (stopped) {
 		constel_->setEnabled(standard_->currentIndex() == 0);
+		audio_->setEnabled(sound_->isChecked());
+	}
 	if (stopped) {
 		status_->setText("Stopped");
 		pcr_->clear();
@@ -702,6 +747,38 @@ void Dock::on_tick()
 			      .arg(s.guide ? QString("on, %1 packets").arg(s.guide) : QString("off"))
 			      .arg(over));
 	pcr_->setStyleSheet(over.isEmpty() ? "color:#8fa3b8" : "color:#ff5050;font-weight:bold");
+}
+
+void Dock::apply_optimise(bool asked)
+{
+	if (Engine::get().state() != Engine::State::Stopped)
+		return;
+	from_form();
+	std::string id = encoder_->currentData().toString().toStdString();
+	const char *codec = id.empty() ? nullptr : obs_get_encoder_codec(id.c_str());
+	double obs_fps = 30;
+	struct obs_video_info ovi;
+	if (obs_get_video_info(&ovi) && ovi.fps_den)
+		obs_fps = (double)ovi.fps_num / ovi.fps_den;
+	auto o = optimise(cfg_, obs_fps, codec ? codec : "h264");
+	bool was = loading_;
+	loading_ = true;
+	for (int i = 0; i < (int)(sizeof(kSizes) / sizeof(kSizes[0])); i++)
+		if (kSizes[i].w == o.width && kSizes[i].h == o.height)
+			size_->setCurrentIndex(i);
+	int fi = fps_->findData(o.fps_divisor);
+	if (fi >= 0)
+		fps_->setCurrentIndex(fi);
+	sound_->setChecked(o.sound);
+	audio_->setValue(o.audio_kbps);
+	audio_->setEnabled(o.sound);
+	keyint_->setValue(o.keyint_s);
+	loading_ = was;
+	last_opt_sr_ = cfg_.sr_ks;
+	from_form();
+	update_rates();
+	save_settings();
+	add_log(QString::fromStdString((asked ? "Optimised for " : "Optimised automatically for ") + o.why + "."));
 }
 
 void Dock::radio_rows()
@@ -897,6 +974,7 @@ void Dock::remote_status(obs_data_t *out)
 	obs_data_set_double(out, "freq_mhz", cfg_.freq_mhz);
 	obs_data_set_int(out, "sr_ks", cfg_.sr_ks);
 	obs_data_set_double(out, "gain_db", cfg_.gain_db);
+	obs_data_set_bool(out, "sound", cfg_.sound);
 	obs_data_set_string(out, "plugin_version", PLUGIN_VERSION);
 	if (!std::isnan(dbb_))
 		obs_data_set_double(out, "dbb", std::round(dbb_ * 10) / 10);
@@ -1082,6 +1160,23 @@ void Dock::remote_level(obs_data_t *in, obs_data_t *out)
 	obs_data_set_bool(out, "ok", true);
 	obs_data_set_bool(out, "level", level_->isChecked());
 	obs_data_set_double(out, "target_dbb", level_target());
+}
+
+void Dock::remote_optimise(obs_data_t *out)
+{
+	if (Engine::get().state() != Engine::State::Stopped) {
+		obs_data_set_bool(out, "ok", false);
+		obs_data_set_string(out, "error", "STOP first: the picture settings can't change while running");
+		return;
+	}
+	apply_optimise(true);
+	obs_data_set_bool(out, "ok", true);
+	obs_data_set_int(out, "width", cfg_.width);
+	obs_data_set_int(out, "height", cfg_.height);
+	obs_data_set_int(out, "fps_divisor", cfg_.fps_divisor);
+	obs_data_set_bool(out, "sound", cfg_.sound);
+	obs_data_set_int(out, "audio_kbps", cfg_.audio_kbps);
+	obs_data_set_int(out, "keyint_s", cfg_.keyint_s);
 }
 
 void Dock::remote_encoders(obs_data_t *out)

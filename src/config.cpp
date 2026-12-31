@@ -107,6 +107,8 @@ void Config::save(obs_data_t *d) const
 	obs_data_set_int(d, "fps_divisor", fps_divisor);
 	obs_data_set_int(d, "keyint_s", keyint_s);
 	obs_data_set_int(d, "audio_kbps", audio_kbps);
+	obs_data_set_bool(d, "sound", sound);
+	obs_data_set_bool(d, "auto_optimise", auto_optimise);
 	obs_data_set_int(d, "mux_delay_ms", mux_delay_ms);
 	obs_data_set_int(d, "lip_sync_ms", lip_sync_ms);
 	obs_data_set_bool(d, "spectrum", spectrum);
@@ -181,6 +183,70 @@ bool is_narrow(const Config &c)
 	return c.sr_ks <= 35;
 }
 
+const std::vector<std::pair<int, int>> &picture_sizes()
+{
+	static const std::vector<std::pair<int, int>> s = {{1920, 1080}, {1280, 720}, {1024, 576}, {960, 540}, {768, 432},
+							    {640, 360},   {480, 270},  {320, 180}, {160, 90}};
+	return s;
+}
+
+Optimised optimise(const Config &in, double obs_fps, const std::string &codec)
+{
+	Config c = in;
+	int sr = c.sr_ks;
+	if (obs_fps <= 0)
+		obs_fps = 30;
+	Optimised o;
+	// what a narrow channel can carry: few pictures a second, little or no sound, rare keyframes
+	double want_fps;
+	if (sr <= 35) {
+		want_fps = 5, o.sound = false, o.audio_kbps = 16, o.keyint_s = 10;
+	} else if (sr <= 66) {
+		want_fps = 7.5, o.sound = false, o.audio_kbps = 16, o.keyint_s = 10;
+	} else if (sr <= 125) {
+		want_fps = 10, o.sound = true, o.audio_kbps = 16, o.keyint_s = 8;
+	} else if (sr <= 250) {
+		want_fps = 15, o.sound = true, o.audio_kbps = 24, o.keyint_s = 5;
+	} else if (sr <= 333) {
+		want_fps = 15, o.sound = true, o.audio_kbps = 24, o.keyint_s = 5;
+	} else if (sr <= 500) {
+		want_fps = 15, o.sound = true, o.audio_kbps = 32, o.keyint_s = 4;
+	} else if (sr <= 1000) {
+		want_fps = 25, o.sound = true, o.audio_kbps = 48, o.keyint_s = 3;
+	} else if (sr <= 2000) {
+		want_fps = 30, o.sound = true, o.audio_kbps = 64, o.keyint_s = 2;
+	} else {
+		want_fps = 30, o.sound = true, o.audio_kbps = 96, o.keyint_s = 2;
+	}
+	// a whole divisor of OBS's rate, as close to the wish as it goes (1 to 6)
+	int best = 1;
+	for (int d = 1; d <= 6; d++)
+		if (std::fabs(obs_fps / d - want_fps) < std::fabs(obs_fps / best - want_fps))
+			best = d;
+	o.fps_divisor = best;
+	o.fps = obs_fps / best;
+	c.sound = o.sound;
+	c.audio_kbps = o.audio_kbps;
+	c.fps_divisor = best;
+	double ts = ts_bitrate_k(c);
+	o.video_k = video_budget_k(c, ts, o.fps);
+	// the largest picture the bits can paint: bits per pixel each codec needs for a clean low-rate picture
+	double bpp = codec == "av1" ? 0.035 : codec == "hevc" ? 0.04 : 0.07;
+	double pixels = o.video_k * 1000 / (o.fps * bpp);
+	o.width = 160, o.height = 90;
+	for (auto &s : picture_sizes()) {
+		if (s.first * (double)s.second <= pixels) {
+			o.width = s.first, o.height = s.second;
+			break;
+		}
+	}
+	char b[200];
+	snprintf(b, sizeof(b), "%d KS: %d x %d at %.4g fps, %s, keyframe every %d s, video %.0f kbit/s", sr, o.width, o.height, o.fps,
+		 o.sound ? (std::to_string(o.audio_kbps) + " kbit/s sound").c_str() : "no sound", o.keyint_s, o.video_k);
+	o.why = b;
+	return o;
+}
+
 TableTiming table_timing(const Config &c, double ts_k)
 {
 	if (is_narrow(c))
@@ -204,7 +270,7 @@ double channel_overhead_k(const Config &c, double ts_k, double fps)
 	// 14 header bytes and half a packet of stuffing per PES
 	double adts = 47.0 * 7 * 8 / 1000.0;
 	double audio_pes = std::max(5.0, c.audio_kbps * 1000.0 / 8 / 920);
-	double audio = (c.audio_kbps + adts) * hdr + audio_pes * (14 + 92) * 8 / 1000.0;
+	double audio = c.sound ? (c.audio_kbps + adts) * hdr + audio_pes * (14 + 92) * 8 / 1000.0 : 0;
 	// video: per picture a PES header with PTS and DTS (19), an access unit delimiter (7) and half a packet of stuffing (92)
 	double per_pic = (fps > 0 ? fps : 30) * (19 + 7 + 92) * 8 / 1000.0 * hdr;
 	return tables + pcr + audio + per_pic;

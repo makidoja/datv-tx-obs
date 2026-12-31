@@ -52,6 +52,8 @@ struct Config {
 	int fps_divisor = 1;               // OBS frame rate divided by this
 	int keyint_s = 5;
 	int audio_kbps = 32;
+	bool sound = true;                 // off: no sound in the stream at all (more room for the picture)
+	bool auto_optimise = true;         // best picture settings whenever the symbol rate changes
 	int mux_delay_ms = 0;              // 0 = automatic
 	int lip_sync_ms = 0;               // + delays the sound
 
@@ -76,6 +78,22 @@ struct Config {
 double ts_bitrate_k(const Config &c);
 /// Video bitrate to ask of the encoder, kbit/s: what is left after the sound and the stream's own overhead, with room
 /// to spare (this muxer sends tables and PCR in padding, so the overhead is small).
+/// The best picture and sound settings for a channel (from 35 KS up to 4000 KS and beyond).
+struct Optimised {
+	int width, height;      // picture size
+	int fps_divisor;        // OBS frame rate divided by this
+	double fps;             // the frame rate that gives
+	bool sound;
+	int audio_kbps;
+	int keyint_s;
+	double video_k;         // the video budget with these
+	std::string why;        // one line for the log
+};
+/// codec: "h264", "hevc" or "av1"; obs_fps: OBS's own frame rate.
+Optimised optimise(const Config &c, double obs_fps, const std::string &codec);
+/// The picture sizes the dock offers, largest first.
+const std::vector<std::pair<int, int>> &picture_sizes();
+
 /// How often the muxer sends its tables and PCR, for a configuration and channel rate (ms).
 struct TableTiming {
 	int pcr_ms, pat_ms, sdt_ms, guide_ms;

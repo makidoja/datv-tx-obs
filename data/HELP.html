@@ -114,11 +114,27 @@
 </table>
 <ul>
   <li><b>Size:</b> the picture is scaled to this size. For 333 KS, 960 × 540 or smaller is usually best.</li>
-  <li><b>Frame rate:</b> OBS's rate, or a half, a third or a quarter of it.</li>
+  <li><b>Frame rate:</b> OBS's own rate, or that divided by 2 to 6 (for example 30, 15, 10, 7.5, 6 or 5 fps).</li>
   <li><b>Keyframe every:</b> how often a full picture is sent, which is how long a receiver waits for the picture after it locks.</li>
-  <li><b>Sound:</b> AAC from OBS's first audio track.</li>
+  <li><b>Sound:</b> AAC from OBS's first audio track. Untick <b>On</b> to send no sound at all; its bits then go to the picture. That's best for 66 KS and below.</li>
   <li><b>Lip sync:</b> a plus value delays the sound, a minus value brings it forward. It works while on air.</li>
 </ul>
+<h3>OPTIMISE</h3>
+<p><b>OPTIMISE FOR THIS SYMBOL RATE</b> sets the best picture size, frame rate, sound and keyframe interval for the symbol rate and the chosen encoder. With <b>Optimise when the symbol rate or encoder changes</b> ticked, it happens on its own, for example when you click a channel on the spectrum. You can still change any setting afterwards. It works out:</p>
+<table>
+  <tr><th>Symbol rate</th><th>Frame rate</th><th>Sound</th><th>Keyframe</th><th>Picture, H.264 / H.265 or AV1</th></tr>
+  <tr><td>35 KS</td><td>5 fps</td><td>off</td><td>10 s</td><td>320 × 180 / 480 × 270</td></tr>
+  <tr><td>66 KS</td><td>7.5 fps</td><td>off</td><td>10 s</td><td>320 × 180 / 480 × 270</td></tr>
+  <tr><td>125 KS</td><td>10 fps</td><td>16 kbit/s</td><td>8 s</td><td>480 × 270</td></tr>
+  <tr><td>250 KS</td><td>15 fps</td><td>24 kbit/s</td><td>5 s</td><td>480 × 270 / 768 × 432</td></tr>
+  <tr><td>333 KS</td><td>15 fps</td><td>24 kbit/s</td><td>5 s</td><td>640 × 360 / 960 × 540</td></tr>
+  <tr><td>500 KS</td><td>15 fps</td><td>32 kbit/s</td><td>4 s</td><td>768 × 432 / 1024 × 576</td></tr>
+  <tr><td>1000 KS</td><td>25-30 fps</td><td>48 kbit/s</td><td>3 s</td><td>1024 × 576 / 1280 × 720</td></tr>
+  <tr><td>1500 KS</td><td>30 fps</td><td>64 kbit/s</td><td>2 s</td><td>1024 × 576 / 1280 × 720</td></tr>
+  <tr><td>2000 KS</td><td>30 fps</td><td>64 kbit/s</td><td>2 s</td><td>1280 × 720 / 1920 × 1080</td></tr>
+  <tr><td>4000 KS</td><td>30 fps</td><td>96 kbit/s</td><td>2 s</td><td>1920 × 1080</td></tr>
+</table>
+<p>This is with QPSK 2/3 (3/4 from 1000 KS) and OBS at 30 fps. The picture size comes from the video bitrate actually left, so a different FEC, modulation or OBS frame rate gives a size to match. The frame rate is OBS's own rate divided by a whole number, the nearest to the one above.</p>
 <p>The video bitrate is worked out from everything in the channel that isn't video: the tables, the PCR, the guide, the sound and each picture's headers. That leaves room for the encoder to wander about 5 % without overfilling the channel.</p>
 
 <h2 id="spectrum">QO-100 spectrum</h2>
@@ -178,6 +194,7 @@
   <tr><td><code>SetLevel</code></td><td><code>{"on": true}</code></td><td>LEVEL on or off.</td></tr>
   <tr><td><code>GetSettings</code></td><td></td><td>Returns every setting, by the names <code>SetSettings</code> takes, and <code>live_keys</code>, the ones that change on air.</td></tr>
   <tr><td><code>SetSettings</code></td><td><code>{"settings": {"freq_mhz": 2408.75, "sr_ks": 333}}</code></td><td>Changes settings. The answer lists them in <code>applied</code>, <code>restart_needed</code> (these take effect at the next START) and <code>rejected</code> (unknown names or the wrong type).</td></tr>
+  <tr><td><code>Optimise</code></td><td></td><td>Sets the best picture and sound settings for the symbol rate, as the OPTIMISE button does. It only works while stopped.</td></tr>
   <tr><td><code>GetEncoders</code></td><td></td><td>Returns the video encoder ids to use in <code>video_encoder</code>.</td></tr>
 </table>
 <p>The plugin also sends two vendor events: <code>TxStateChanged</code> <code>{"state", "ptt"}</code>, and <code>Log</code> <code>{"text"}</code> for each line of the dock's log.</p>
