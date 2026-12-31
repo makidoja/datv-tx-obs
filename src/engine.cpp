@@ -228,7 +228,19 @@ void Engine::start_obs(const Config &c)
 		stop();
 		return;
 	}
+	// Scale on the GPU, as OBS's own outputs do (AdvancedOutput: scaled size + GPU scale type). Without a GPU scale
+	// type, encoders fed from the GPU (NVENC, AMF, QuickSync) ignore the scaled size and encode OBS's whole canvas.
 	obs_encoder_set_scaled_size(venc_, (uint32_t)c.width, (uint32_t)c.height);
+	obs_encoder_set_gpu_scale_type(venc_, OBS_SCALE_BICUBIC);
+	{
+		struct obs_video_info ovi;
+		if (obs_get_video_info(&ovi)) {
+			if ((int)ovi.output_width < c.width || (int)ovi.output_height < c.height)
+				log("Note: the picture size " + std::to_string(c.width) + " x " + std::to_string(c.height) +
+				    " is larger than OBS's output (" + std::to_string(ovi.output_width) + " x " +
+				    std::to_string(ovi.output_height) + ", Settings - Video): it's scaled up, which costs bits for nothing.");
+		}
+	}
 	if (c.fps_divisor > 1)
 		obs_encoder_set_frame_rate_divisor(venc_, (uint32_t)c.fps_divisor);
 	obs_encoder_set_video(venc_, obs_get_video());

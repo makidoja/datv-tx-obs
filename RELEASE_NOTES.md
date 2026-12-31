@@ -11,6 +11,7 @@
 - **Frame rate:** shown as real rates, down to OBS ÷ 6 (for example 30, 15, 10, 7.5, 6 or 5 fps).
 - **Remote control:** a new `Optimise` request, and `GetStatus` now reports whether sound is on.
 - **Help:** the presets table and the sound option.
+- **Fix: the picture size is now used with hardware encoders.** NVENC, AMF and QuickSync sent OBS's whole canvas (for example 1280 x 720) whatever size was set, because the plugin didn't ask OBS to scale on the GPU. Thanks to G7JTT for the report.
 
 ## DATV-TX for OBS 0.3.0
 
